@@ -339,6 +339,49 @@ object YtMusicRepository {
     private suspend fun shelvesOf(browseId: String): List<HomeShelf> =
         InnertubeParser.parseHome(Innertube.browse(browseId))
 
+    /**
+     * Regional & global trending tracks from YouTube Music's Charts and New
+     * Releases feeds, topped up with audio tracks from the lead chart playlists
+     * when the shelves carry playlist cards rather than direct song rows.
+     */
+    suspend fun trendingSongs(): Result<List<Song>> = call("trendingSongs") {
+        coroutineScope {
+            val chartsAsync = async { runCatching { shelvesOf("FEmusic_charts") }.getOrDefault(emptyList()) }
+            val exploreAsync = async { runCatching { shelvesOf("FEmusic_explore") }.getOrDefault(emptyList()) }
+            val newReleasesAsync = async { runCatching { shelvesOf("FEmusic_new_releases") }.getOrDefault(emptyList()) }
+
+            val shelves = chartsAsync.await() + exploreAsync.await() + newReleasesAsync.await()
+            val directSongs = shelves.flatMap { shelf ->
+                shelf.items.mapNotNull { item ->
+                    if (item.isVideo) return@mapNotNull null
+                    item.videoId?.let { vid ->
+                        Song(
+                            videoId = vid,
+                            title = item.title,
+                            artist = InnertubeParser.artistFromSubtitle(item.subtitle),
+                            thumbnailUrl = item.thumbnailUrl,
+                        )
+                    }
+                }
+            }.distinctBy { it.videoId }
+
+            val chartPlaylists = shelves.flatMap { it.items }
+                .filter { it.browseId?.startsWith("VL") == true }
+                .distinctBy { it.browseId }
+                .take(3)
+
+            val playlistSongs = chartPlaylists.map { item ->
+                async {
+                    val playlistId = item.browseId!!.removePrefix("VL")
+                    playlistAsAudio(playlistId).getOrNull()?.takeIf { it.isNotEmpty() }
+                        ?: browseSongs(item.browseId!!).getOrNull()?.songs.orEmpty()
+                }
+            }.awaitAll().flatten().filterNot { it.isVideo || it.isPodcast }
+
+            (directSongs + playlistSongs).distinctBy { it.videoId }
+        }
+    }
+
     /** The server-defined mood and genre categories used by Explore. */
     suspend fun moodAndGenres(): Result<List<MoodGenreSection>> = call("moods-and-genres") {
         InnertubeParser.parseMoodAndGenres(Innertube.browse("FEmusic_moods_and_genres"))

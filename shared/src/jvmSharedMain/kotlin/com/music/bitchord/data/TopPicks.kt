@@ -707,6 +707,7 @@ object TopPicks {
         TopPick(kind = TopPickKind.MOOD, mood = mood, hints = hints)
 
     fun regionHints(): List<String> = when (Locale.getDefault().country) {
+        "TR" -> listOf("turkish", "türkçe", "türk", "pop", "rap", "anadolu")
         "IN" -> listOf("bollywood", "indian", "hindi", "punjabi", "desi")
         "PK" -> listOf("pakistani", "urdu", "punjabi")
         "KR" -> listOf("k-pop", "korean")

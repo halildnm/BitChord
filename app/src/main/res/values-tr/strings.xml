@@ -1695,4 +1695,47 @@
     <string name="connect_addon_already">%1$s zaten burada</string>
     <string name="connect_addon_failed">%1$s eklenemedi</string>
     <string name="connect_footer">Aynı Wi-Fi veya Ethernet ağında, bu telefonun erişim noktasında ve USB üzerinden internet paylaşımında çalışır. Eşleştirilen bilgisayar, yeniden başlatma veya IP adresi değişikliğinden sonra bile kendiliğinden yeniden bağlanır.</string>
+
+    <!-- Hızlı Klip Keşfi (Instagram Notlar tarzı önizleme & playlist seçici) -->
+    <string name="clip_discover_title">Hızlı Klip Keşfi</string>
+    <string name="clip_discover_promo_subtitle">Şarkıların en çok dinlenen kısmını dinle, beğendiklerini tek tıkla playlist\'e ekle</string>
+    <string name="clip_discover_playlist_button">Hızlı Keşif ile Şarkı Ekle</string>
+    <string name="clip_discover_search_hint">Önizlemek için şarkı veya sanatçı ara…</string>
+    <string name="clip_discover_tab_for_you">Sizin İçin</string>
+    <string name="clip_discover_tab_trending">Trendler</string>
+    <string name="clip_discover_tab_mood">Ruh Hali</string>
+    <string name="clip_discover_tab_playlist">Playlist\'e Özel</string>
+    <string name="clip_discover_target_selected">Hedef: %1$s</string>
+    <string name="clip_discover_choose_target">Hedef playlist seç</string>
+    <string name="clip_discover_signin_to_add">Eklemek için giriş yap</string>
+    <string name="clip_discover_target_sheet_title">Hedef Playlist</string>
+    <string name="clip_discover_target_sheet_subtitle">+ butonuna tek dokununca şarkılar doğrudan bu playlist\'e eklenir. Çoklu seçim için + üzerine uzun bas.</string>
+    <string name="clip_discover_ask_every_time">Her seferinde sor</string>
+    <string name="clip_discover_no_playlists">Hesabında henüz playlist bulunamadı.</string>
+    <string name="clip_discover_auto_next">Sonraki klibe otomatik geç</string>
+    <string name="clip_discover_auto_short">Oto</string>
+    <string name="clip_discover_refresh">Önerileri yenile</string>
+    <string name="clip_discover_load_fresh">Yeni öneriler getir</string>
+    <string name="clip_discover_badge_most_replayed">En çok dinlenen · %1$s</string>
+    <string name="clip_discover_badge_chorus">Nakarat · %1$s</string>
+    <string name="clip_discover_add_cd">Playlist\'e ekle</string>
+    <string name="clip_discover_added_cd">Playlist\'e eklendi</string>
+    <string name="clip_discover_more_options">Diğer seçenekler</string>
+    <string name="clip_discover_play_full">Tamamını çal</string>
+    <string name="clip_discover_like">Beğen</string>
+    <string name="clip_discover_unlike">Beğeniyi kaldır</string>
+    <string name="clip_discover_added_to_named">%1$s playlist\'ine eklendi</string>
+    <string name="clip_discover_preview_error">Önizleme yüklenemedi — başka bir şarkı dene</string>
+    <string name="clip_discover_empty">Şu an öneri bulunamadı. Yenilemek için Tekrar Dene\'ye dokun.</string>
+    <string name="clip_discover_no_search_results">Bu arama için şarkı bulunamadı.</string>
+    <string name="clip_discover_mood_energy">Enerjik</string>
+    <string name="clip_discover_mood_feel_good">İyi Hisset</string>
+    <string name="clip_discover_mood_relax">Rahatla</string>
+    <string name="clip_discover_mood_love">Aşk</string>
+    <string name="clip_discover_mood_heartbreak">Kalp Kırıklığı</string>
+    <string name="clip_discover_mood_sad">Hüzünlü</string>
+    <string name="clip_discover_mood_focus">Odak</string>
+    <string name="clip_discover_mood_party">Parti</string>
+    <string name="clip_discover_mood_night">Gece</string>
+    <string name="clip_discover_mood_workout">Antrenman</string>
 </resources>

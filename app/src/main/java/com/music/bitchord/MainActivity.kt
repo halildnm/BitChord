@@ -71,6 +71,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -180,6 +181,8 @@ import com.music.bitchord.ui.components.handleDacVolumeKey
 import com.music.bitchord.ui.components.VolumeHud
 import com.music.bitchord.ui.navigation.AppDestination
 import com.music.bitchord.ui.navigation.AppRoute
+import com.music.bitchord.ui.clipdiscover.ClipDiscoverPromoCard
+import com.music.bitchord.ui.clipdiscover.ClipDiscoverRouteHost
 import com.music.bitchord.ui.screens.EqualizerPresetPage
 import com.music.bitchord.ui.screens.SettingsChoicePage
 import com.music.bitchord.ui.components.SpotifyImportAlert
@@ -3218,6 +3221,29 @@ private fun BitChordApp(
                                     onClick = playMood,
                                     contentPadding = listPadding,
                                 )
+                            } else if (pageRoute is AppRoute.ClipDiscover) {
+                                ClipDiscoverRouteHost(
+                                    route = pageRoute,
+                                    routeKey = (destination as? AppDestination.Route)?.entry?.id ?: 0L,
+                                    viewModel = viewModel,
+                                    contentPadding = listPadding,
+                                    onPauseMainPlayer = { controller?.pause() },
+                                    onPlayFullSong = { song ->
+                                        playRadio(
+                                            song,
+                                            QueueSource(
+                                                context.getString(R.string.clip_discover_title),
+                                                PlaybackSourceType.EXPLORE,
+                                            ),
+                                        )
+                                    },
+                                    onOpenPlaylistPicker = { song ->
+                                        viewModel.loadPlaylists()
+                                        playlistTarget = song
+                                    },
+                                    onSignIn = { webSession = WebSessionMode.SIGN_IN },
+                                    onShowNotice = showQueueNotice,
+                                )
                             } else if (pageRoute == AppRoute.Replay) {
                                 ReplayScreen(
                                     state = replay,
@@ -3609,6 +3635,25 @@ private fun BitChordApp(
                                     songSort = songSort,
                                     folder = folder,
                                     contentPadding = listPadding,
+                                    onOpenClipDiscover = if (
+                                        page.type == BrowseType.PLAYLIST &&
+                                        signedIn &&
+                                        page.browseId.startsWith("VL") &&
+                                        page.browseId != "VLLM" &&
+                                        (page.library == null || playlists.any { it.browseId == page.browseId })
+                                    ) {
+                                        {
+                                            navigator.push(
+                                                AppRoute.ClipDiscover(
+                                                    targetPlaylistId = page.browseId.removePrefix("VL"),
+                                                    targetPlaylistTitle = page.title,
+                                                    seedSongs = (page.songs as? UiState.Success)?.data.orEmpty(),
+                                                ),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
                                     reorder = if (reordering != null) {
                                         { palette ->
                                             ReorderPlaylistPage(
@@ -3752,6 +3797,11 @@ private fun BitChordApp(
                                     onRefresh = { viewModel.refresh(MainViewModel.Feed.EXPLORE) },
                                     pullState = explorePull,
                                     contentPadding = listPadding,
+                                    headerContent = {
+                                        ClipDiscoverPromoCard(
+                                            onClick = { navigator.push(AppRoute.ClipDiscover()) },
+                                        )
+                                    },
                                 )
                                 TAB_SEARCH -> SearchScreen(
                                     query = query,
@@ -4090,6 +4140,9 @@ private fun BitChordApp(
                             is AppRoute.LibraryShowAll -> route.shelf.title
                             is AppRoute.ArtistShelf -> route.shelf.title
                             AppRoute.Moods -> stringResource(R.string.find_your_mood)
+                            is AppRoute.ClipDiscover -> route.targetPlaylistTitle
+                                ?.takeIf { it.isNotBlank() }
+                                ?: stringResource(R.string.clip_discover_title)
                             AppRoute.AccountScrobbling -> stringResource(R.string.account_scrobbling)
                             AppRoute.Sources -> stringResource(R.string.sources)
                             AppRoute.ListenTogether -> stringResource(R.string.listen_together)
@@ -4247,6 +4300,17 @@ private fun BitChordApp(
                             // None on Settings or the pages opened from it: those are
                             // about the account, and the photo would only reopen them.
                             if (!(route != null && AppRoute.Settings in navigator)) {
+                                if (route == null && detail == null && selectedTab == TAB_EXPLORE && selectedMoodGenre == null) {
+                                    IconButton(
+                                        onClick = { navigator.push(AppRoute.ClipDiscover()) },
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.GraphicEq,
+                                            contentDescription = stringResource(R.string.clip_discover_title),
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
                                 // Left of the account photo, and only on Library itself:
                                 // a history is a record of what was played, which reads
                                 // as that tab's business rather than every tab's.

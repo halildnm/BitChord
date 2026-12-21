@@ -68,6 +68,8 @@ fun ExploreScreen(
     modifier: Modifier = Modifier,
     /** The big "Explore" heading; the desktop's pages carry none. */
     showTitle: Boolean = true,
+    /** Optional hero/banner slot rendered between the heading and the mood grid. */
+    headerContent: (@Composable () -> Unit)? = null,
 ) {
     PullToRefresh(
         refreshing = refreshing,
@@ -97,6 +99,11 @@ fun ExploreScreen(
                                 bottom = 14.dp,
                             ),
                         )
+                    }
+                }
+                if (headerContent != null) {
+                    item(key = "explore_header") {
+                        headerContent()
                     }
                 }
                 when (state) {

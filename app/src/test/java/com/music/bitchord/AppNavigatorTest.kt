@@ -127,4 +127,26 @@ class AppNavigatorTest {
         assertTrue(navigator.pop())
         assertTrue(navigator.visibleRoute() is AppRoute.LibraryShowAll)
     }
+
+    @Test
+    fun clipDiscoverOverPlaylistReturnsToPlaylist() {
+        releases += "VLmyplaylist"
+        val discoverRoute = AppRoute.ClipDiscover(
+            targetPlaylistId = "myplaylist",
+            targetPlaylistTitle = "My Playlist",
+        )
+        navigator.push(discoverRoute)
+        assertEquals(discoverRoute, navigator.visibleRoute())
+
+        // Opening an artist from Clip Discover stacks above it and pops back to Clip Discover.
+        releases += "UCartist"
+        assertNull(navigator.visibleRoute())
+        assertTrue(navigator.pop())
+        assertEquals(discoverRoute, navigator.visibleRoute())
+
+        // Popping Clip Discover returns cleanly to the originating playlist page.
+        assertTrue(navigator.pop())
+        assertNull(navigator.visibleRoute())
+        assertEquals(listOf("VLmyplaylist"), releases)
+    }
 }

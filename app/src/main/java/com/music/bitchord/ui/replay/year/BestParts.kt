@@ -37,6 +37,17 @@ import java.util.concurrent.ConcurrentHashMap
  * about the video, and remembering it as "none" would keep the song on its
  * fallback for a week after the network came back.
  */
+/**
+ * Highlight resolution result: where the song's best part starts, plus the raw
+ * YouTube "Most replayed" heatmap curve (if available) and resolved duration so
+ * interactive preview surfaces can render the curve and clamp scrub windows.
+ */
+data class HighlightInfo(
+    val start: BestPartStart,
+    val heatmap: Heatmap?,
+    val durationMs: Long,
+)
+
 object BestParts {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -48,8 +59,14 @@ object BestParts {
     /** Starts already worked out this run, so reopening the story doesn't ask twice. */
     private val starts = ConcurrentHashMap<String, BestPartStart>()
 
+    /** Fast-resolved highlight metadata (start + curve + duration) for interactive previews. */
+    private val highlights = ConcurrentHashMap<String, HighlightInfo>()
+
     /** What is already known about [videoId], without asking anything. */
     fun known(videoId: String): BestPartStart? = starts[videoId]
+
+    /** Fast highlight info already cached in memory for [videoId], if any. */
+    fun knownHighlight(videoId: String): HighlightInfo? = highlights[videoId]
 
     /**
      * Where [song]'s best part starts.
@@ -71,13 +88,55 @@ object BestParts {
         val lines = syncedLines(context, song, durationMs).orEmpty()
         val result = BestPart.pick(heat, lines, durationMs)
         // A fallback is not remembered: the network may be back next time.
-        if (result.source != BestPartStart.Source.FALLBACK) starts[song.videoId] = result
+        if (result.source != BestPartStart.Source.FALLBACK) {
+            starts[song.videoId] = result
+            highlights[song.videoId] = HighlightInfo(result, heat, durationMs)
+        }
         return result
+    }
+
+    /**
+     * Low-latency variant for interactive tap-to-preview lists.
+     *
+     * Uses the shared disk/memory heatmap cache first. When a YouTube heatmap
+     * peak exists, it returns immediately without waiting for network lyrics;
+     * when no heatmap is available, it tries a short lyrics lookup for chorus
+     * detection before falling back to [BestPart.fallbackMs].
+     */
+    suspend fun resolveFast(
+        context: Context,
+        song: Song,
+        heatmapTimeoutMs: Long = FAST_HEATMAP_TIMEOUT_MS,
+        lyricsTimeoutMs: Long = FAST_LYRICS_TIMEOUT_MS,
+    ): HighlightInfo {
+        highlights[song.videoId]?.let { return it }
+        ensureLoaded(context)
+        val heat = heatmapFor(song, timeoutMs = heatmapTimeoutMs)
+        val durationMs = song.durationText.durationMillis().takeIf { it > 0 } ?: heat?.durationMs ?: 0L
+        val cachedStart = starts[song.videoId]
+        val start = if (cachedStart != null) {
+            cachedStart
+        } else if (heat != null && BestPart.peakMs(heat, durationMs) != null) {
+            val embedded = song.localUri
+                ?.let { runCatching { EmbeddedLyrics.forUri(context, it) }.getOrNull() }
+                ?.takeIf(EmbeddedLyrics::isSynced)
+                .orEmpty()
+            BestPart.pick(heat, embedded, durationMs)
+        } else {
+            val lines = syncedLines(context, song, durationMs, timeoutMs = lyricsTimeoutMs).orEmpty()
+            BestPart.pick(heat, lines, durationMs)
+        }
+        val info = HighlightInfo(start = start, heatmap = heat, durationMs = durationMs)
+        if (start.source != BestPartStart.Source.FALLBACK) {
+            starts.putIfAbsent(song.videoId, start)
+            highlights[song.videoId] = info
+        }
+        return info
     }
 
     // ── The curve ───────────────────────────────────────────────────────────
 
-    private suspend fun heatmapFor(song: Song): Heatmap? {
+    private suspend fun heatmapFor(song: Song, timeoutMs: Long = HEATMAP_TIMEOUT_MS): Heatmap? {
         // A file on the phone, or a row from an addon, has no YouTube video and
         // so no curve. The listening files keep such tracks under a content
         // URI or an addon key rather than an 11-character video id.
@@ -89,7 +148,7 @@ object BestParts {
             val fresh = now - kept.fetchedAt < if (heat != null) MONTH_MS else WEEK_MS
             if (fresh) return heat
         }
-        val answer = withTimeoutOrNull(HEATMAP_TIMEOUT_MS) {
+        val answer = withTimeoutOrNull(timeoutMs) {
             try {
                 Innertube.webNext(id)
             } catch (e: CancellationException) {
@@ -115,9 +174,14 @@ object BestParts {
      * doesn't contact, and that holds here too. A file's own embedded lyrics
      * come first, since they cost nothing.
      */
-    private suspend fun syncedLines(context: Context, song: Song, durationMs: Long): List<LyricLine>? {
+    private suspend fun syncedLines(
+        context: Context,
+        song: Song,
+        durationMs: Long,
+        timeoutMs: Long = LYRICS_TIMEOUT_MS,
+    ): List<LyricLine>? {
         if (!AppSettings.syncedLyrics.value) return null
-        return withTimeoutOrNull(LYRICS_TIMEOUT_MS) {
+        return withTimeoutOrNull(timeoutMs) {
             try {
                 song.localUri
                     ?.let { EmbeddedLyrics.forUri(context, it) }
@@ -193,6 +257,8 @@ object BestParts {
     private const val MAX_KEPT = 500
     private const val HEATMAP_TIMEOUT_MS = 8_000L
     private const val LYRICS_TIMEOUT_MS = 6_000L
+    private const val FAST_HEATMAP_TIMEOUT_MS = 2_200L
+    private const val FAST_LYRICS_TIMEOUT_MS = 1_600L
     private const val MONTH_MS = 30L * 24 * 3600 * 1000
     private const val WEEK_MS = 7L * 24 * 3600 * 1000
 }

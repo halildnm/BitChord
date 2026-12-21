@@ -3,6 +3,7 @@ package com.music.bitchord.ui.navigation
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateListOf
 import com.music.bitchord.data.model.HomeShelf
+import com.music.bitchord.data.model.Song
 import com.music.bitchord.ui.screens.SettingsCategory
 import com.music.bitchord.ui.screens.SettingsChoiceKind
 
@@ -56,6 +57,13 @@ sealed interface AppRoute {
 
     /** The Equalizer's list of preset curves. */
     data object EqualizerPresets : AppRoute
+
+    /** Instagram-Notes-style quick highlight preview & discovery picker. */
+    data class ClipDiscover(
+        val targetPlaylistId: String? = null,
+        val targetPlaylistTitle: String? = null,
+        val seedSongs: List<Song> = emptyList(),
+    ) : AppRoute
 }
 
 /**
