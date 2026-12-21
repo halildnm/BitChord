@@ -1744,4 +1744,47 @@
     <string name="connect_addon_already">%1$s est déjà présente</string>
     <string name="connect_addon_failed">Impossible d’ajouter %1$s</string>
     <string name="connect_footer">Fonctionne sur le même réseau Wi-Fi ou Ethernet, sur le point d’accès de ce téléphone et en partage de connexion USB. Un PC associé se reconnecte tout seul, même après un redémarrage ou un changement d’adresse IP.</string>
+
+    <!-- Clip Discover (Quick highlight preview & playlist picker) -->
+    <string name="clip_discover_title">Quick Discover</string>
+    <string name="clip_discover_promo_subtitle">Preview each song\'s most replayed part and add favorites to your playlist in one tap</string>
+    <string name="clip_discover_playlist_button">Quick Discover &amp; Add Songs</string>
+    <string name="clip_discover_search_hint">Search songs or artists to preview…</string>
+    <string name="clip_discover_tab_for_you">For You</string>
+    <string name="clip_discover_tab_trending">Trending</string>
+    <string name="clip_discover_tab_mood">Moods</string>
+    <string name="clip_discover_tab_playlist">For Playlist</string>
+    <string name="clip_discover_target_selected">Target: %1$s</string>
+    <string name="clip_discover_choose_target">Choose target playlist</string>
+    <string name="clip_discover_signin_to_add">Sign in to add to playlists</string>
+    <string name="clip_discover_target_sheet_title">Target Playlist</string>
+    <string name="clip_discover_target_sheet_subtitle">Tapping + adds songs directly to this playlist. Long-press + anytime to pick multiple playlists.</string>
+    <string name="clip_discover_ask_every_time">Ask every time</string>
+    <string name="clip_discover_no_playlists">No playlists found on your account yet.</string>
+    <string name="clip_discover_auto_next">Auto-advance to next clip</string>
+    <string name="clip_discover_auto_short">Auto</string>
+    <string name="clip_discover_refresh">Refresh suggestions</string>
+    <string name="clip_discover_load_fresh">Load fresh suggestions</string>
+    <string name="clip_discover_badge_most_replayed">Most replayed · %1$s</string>
+    <string name="clip_discover_badge_chorus">Chorus · %1$s</string>
+    <string name="clip_discover_add_cd">Add to playlist</string>
+    <string name="clip_discover_added_cd">Added to playlist</string>
+    <string name="clip_discover_more_options">More options</string>
+    <string name="clip_discover_play_full">Play full song</string>
+    <string name="clip_discover_like">Like</string>
+    <string name="clip_discover_unlike">Remove like</string>
+    <string name="clip_discover_added_to_named">Added to %1$s</string>
+    <string name="clip_discover_preview_error">Couldn\'t load preview — try another track</string>
+    <string name="clip_discover_empty">No suggestions right now. Tap Retry to refresh.</string>
+    <string name="clip_discover_no_search_results">No songs found for this search.</string>
+    <string name="clip_discover_mood_energy">Energize</string>
+    <string name="clip_discover_mood_feel_good">Feel Good</string>
+    <string name="clip_discover_mood_relax">Relax</string>
+    <string name="clip_discover_mood_love">Romance</string>
+    <string name="clip_discover_mood_heartbreak">Heartbreak</string>
+    <string name="clip_discover_mood_sad">Sad</string>
+    <string name="clip_discover_mood_focus">Focus</string>
+    <string name="clip_discover_mood_party">Party</string>
+    <string name="clip_discover_mood_night">Late Night</string>
+    <string name="clip_discover_mood_workout">Workout</string>
 </resources>
