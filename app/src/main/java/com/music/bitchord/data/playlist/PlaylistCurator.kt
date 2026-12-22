@@ -332,48 +332,73 @@ object PlaylistCurator {
         return buildUp + peak + cooldown.asReversed()
     }
 
-    private fun orderHarmonicCamelot(metrics: List<TrackMetric>): List<TrackMetric> {
-        val remaining = metrics.toMutableList()
-        // Start from a medium-energy track with a known key so the set opens smoothly.
-        val anchor = remaining
-            .filter { it.camelot != null }
-            .minByOrNull { abs(it.intensity - 0.35) }
-            ?: remaining.minByOrNull { it.intensity }
-            ?: return metrics
-
-        val result = ArrayList<TrackMetric>(metrics.size)
-        result += anchor
-        remaining.remove(anchor)
-
-        while (remaining.isNotEmpty()) {
-            val prev = result.last()
-            val next = remaining.minByOrNull { cand ->
-                val keyCost = when {
-                    prev.camelot != null && cand.camelot != null -> prev.camelot.distanceTo(cand.camelot) * 3.2
-                    prev.camelot == null && cand.camelot == null -> 1.8
-                    else -> 2.8
-                }
-                val bpmCost = when {
-                    prev.foldedBpm != null && cand.foldedBpm != null ->
-                        (abs(prev.foldedBpm!! - cand.foldedBpm!!) / 12.0).coerceAtMost(4.0)
-                    else -> 1.0
-                }
-                val energyCost = abs(prev.intensity - cand.intensity) * 2.0
-                // Slight penalty for consecutive songs by the exact same artist.
-                val artistPenalty = if (
-                    normalizePrimaryArtist(prev.song.artist).isNotEmpty() &&
-                    normalizePrimaryArtist(prev.song.artist) == normalizePrimaryArtist(cand.song.artist)
-                ) {
-                    1.2
-                } else {
-                    0.0
-                }
-                keyCost + bpmCost + energyCost + artistPenalty
-            } ?: break
-            result += next
-            remaining.remove(next)
+    private fun harmonicTransitionCost(prev: TrackMetric, cand: TrackMetric): Double {
+        val keyCost = when {
+            prev.camelot != null && cand.camelot != null -> prev.camelot.distanceTo(cand.camelot) * 3.2
+            prev.camelot == null && cand.camelot == null -> 1.8
+            else -> 2.8
         }
-        return result
+        val bpmCost = when {
+            prev.foldedBpm != null && cand.foldedBpm != null ->
+                (abs(prev.foldedBpm!! - cand.foldedBpm!!) / 12.0).coerceAtMost(4.0)
+            else -> 1.0
+        }
+        val energyCost = abs(prev.intensity - cand.intensity) * 2.0
+        val artistPenalty = if (
+            normalizePrimaryArtist(prev.song.artist).isNotEmpty() &&
+            normalizePrimaryArtist(prev.song.artist) == normalizePrimaryArtist(cand.song.artist)
+        ) {
+            1.2
+        } else {
+            0.0
+        }
+        return keyCost + bpmCost + energyCost + artistPenalty
+    }
+
+    private fun orderHarmonicCamelot(metrics: List<TrackMetric>): List<TrackMetric> {
+        if (metrics.size <= 2) return metrics
+
+        // Candidate anchors: prefer endpoints (fewest harmonic neighbors) and calm openers.
+        val withKey = metrics.filter { it.camelot != null }
+        val anchors = if (withKey.size <= 12) {
+            withKey.ifEmpty { metrics.take(6) }
+        } else {
+            withKey.sortedBy { m ->
+                val neighbors = withKey.count { other -> other !== m && m.camelot!!.distanceTo(other.camelot!!) <= 1 }
+                neighbors * 10.0 + m.intensity
+            }.take(12)
+        }
+
+        var bestTour: List<TrackMetric> = metrics
+        var bestScore = Double.POSITIVE_INFINITY
+
+        for (anchor in anchors) {
+            val remaining = metrics.toMutableList()
+            val tour = ArrayList<TrackMetric>(metrics.size)
+            tour += anchor
+            remaining.remove(anchor)
+            var totalCost = anchor.intensity * 0.25 // gentle tie-breaker favoring smoother openers
+
+            while (remaining.isNotEmpty()) {
+                val prev = tour.last()
+                var chosenIdx = 0
+                var chosenCost = Double.POSITIVE_INFINITY
+                for (i in remaining.indices) {
+                    val c = harmonicTransitionCost(prev, remaining[i])
+                    if (c < chosenCost) {
+                        chosenCost = c
+                        chosenIdx = i
+                    }
+                }
+                totalCost += chosenCost
+                tour += remaining.removeAt(chosenIdx)
+            }
+            if (totalCost < bestScore) {
+                bestScore = totalCost
+                bestTour = tour
+            }
+        }
+        return bestTour
     }
 
     // ── P3: Playlist Cleaner & Quality Upgrader ──────────────────────────────
