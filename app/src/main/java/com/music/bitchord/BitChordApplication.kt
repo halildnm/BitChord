@@ -43,6 +43,7 @@ import com.music.bitchord.data.settings.SearchHistory
 import com.music.bitchord.data.sources.SourceRegistry
 import com.music.bitchord.data.stats.ArtistFacts
 import com.music.bitchord.data.stats.ListeningStats
+import com.music.bitchord.data.taste.TasteBrain
 import com.music.bitchord.download.Downloads
 import com.music.bitchord.download.PlaylistSync
 import androidx.work.Configuration
@@ -203,6 +204,9 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         ListeningStats.init(this)
         // After AppSettings, whose switch decides whether half of it runs.
         ArtistFacts.init(this)
+        // On-device recommendation profile: learns implicit skips, completions,
+        // time-of-day taste, playlist DNAs, and source bandit rewards.
+        TasteBrain.init(this)
         // One cache directory can only be opened once per process, and
         // PlaybackService shares this one — so it's opened here, not there.
         AudioCache.init(this)

@@ -42,8 +42,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotInterested
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -58,6 +61,8 @@ import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -88,6 +93,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -104,6 +110,11 @@ import com.music.bitchord.data.model.UiState
 import com.music.bitchord.data.model.UserPlaylist
 import com.music.bitchord.data.model.artworkAt
 import com.music.bitchord.data.model.durationMillis
+import com.music.bitchord.data.taste.DiscoveryMode
+import com.music.bitchord.data.taste.PlaylistMatch
+import com.music.bitchord.data.taste.RankedRecommendation
+import com.music.bitchord.data.taste.RecommendationReason
+import com.music.bitchord.data.taste.TimeSlot
 import com.music.bitchord.ui.components.MessageState
 import com.music.bitchord.ui.components.PAGE_GUTTER
 import com.music.bitchord.ui.components.PillSegmentedControl
@@ -137,12 +148,8 @@ private val QUICK_MOODS = listOf(
 private val ADDED_GREEN = Color(0xFF30D158)
 
 /**
- * Instagram-Notes-inspired music discovery & highlight preview screen.
- *
- * Users browse personalized / trending / mood / playlist-seeded songs (or run
- * an instant search), tap any track to audition its YouTube "Most replayed"
- * chorus clip without touching the main queue, scrub the mini heatmap curve,
- * and drop favorites into a pinned target playlist with one tap.
+ * Instagram-Notes-inspired music discovery & highlight preview screen backed
+ * by the full A1–A8 BitChord Taste Brain.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -160,15 +167,19 @@ fun ClipDiscoverScreen(
     onSearchSubmit: () -> Unit,
     onSelectTab: (ClipDiscoverTab) -> Unit,
     onSelectMood: (TopPickMood) -> Unit,
+    onSelectDiscoveryMode: (DiscoveryMode) -> Unit,
     onRefresh: () -> Unit,
     onToggleAutoAdvance: () -> Unit,
     onSelectTargetPlaylist: (UserPlaylist?) -> Unit,
     onTrackTap: (Song) -> Unit,
     onSeekFraction: (Float) -> Unit,
     onQuickAdd: (Song) -> Unit,
+    onQuickAddSuggestedPlaylist: (Song, PlaylistMatch) -> Unit,
     onOpenMultiPlaylistPicker: (Song) -> Unit,
     onPlayFullSong: (Song) -> Unit,
-    onToggleLike: (Song) -> Unit,
+    onToggleLike: (Song, Boolean) -> Unit,
+    onDismissSong: (Song) -> Unit,
+    onMuteArtist: (Song) -> Unit,
     onOpenArtist: (Song) -> Unit,
     onSignIn: () -> Unit,
     onVisibleRowsChanged: (List<Song>) -> Unit,
@@ -184,8 +195,7 @@ fun ClipDiscoverScreen(
     LaunchedEffect(listState, activeSongs) {
         snapshotFlow {
             val visible = listState.layoutInfo.visibleItemsInfo
-            val lastIdx = visible.lastOrNull()?.index ?: 0
-            lastIdx
+            visible.lastOrNull()?.index ?: 0
         }
             .map { lastIdx ->
                 val start = (lastIdx - 4).coerceAtLeast(0)
@@ -260,7 +270,7 @@ fun ClipDiscoverScreen(
                 )
             }
 
-            // Segmented tabs (hidden while actively searching)
+            // Category tabs + A7 Exploration Mode selector (hidden while actively searching)
             if (!uiState.isSearching) {
                 item(key = "clip_tabs") {
                     PillSegmentedControl(
@@ -270,6 +280,18 @@ fun ClipDiscoverScreen(
                             availableTabs.getOrNull(idx)?.let(onSelectTab)
                         },
                         modifier = Modifier.padding(horizontal = PAGE_GUTTER, vertical = 6.dp),
+                    )
+                }
+
+                // A7: Precise <-> Balanced <-> Explore dial
+                item(key = "clip_discovery_mode") {
+                    DiscoveryModeRow(
+                        selectedMode = uiState.discoveryMode,
+                        onSelect = { mode ->
+                            haptics.play(Haptic.Select)
+                            onSelectDiscoveryMode(mode)
+                        },
+                        modifier = Modifier.padding(horizontal = PAGE_GUTTER, vertical = 4.dp),
                     )
                 }
 
@@ -310,8 +332,8 @@ fun ClipDiscoverScreen(
                     }
                 }
                 is UiState.Success -> {
-                    val songs = currentState.data
-                    if (songs.isEmpty()) {
+                    val recommendations = currentState.data
+                    if (recommendations.isEmpty()) {
                         item(key = "clip_empty") {
                             MessageState(
                                 message = stringResource(
@@ -324,9 +346,10 @@ fun ClipDiscoverScreen(
                         }
                     } else {
                         items(
-                            items = songs,
-                            key = { it.videoId },
-                        ) { song ->
+                            items = recommendations,
+                            key = { it.song.videoId },
+                        ) { rec ->
+                            val song = rec.song
                             val isActive = playback.activeVideoId == song.videoId
                             val isAdded = song.videoId in uiState.inTargetPlaylistIds
                             val isAdding = song.videoId in uiState.addingVideoIds
@@ -334,13 +357,15 @@ fun ClipDiscoverScreen(
                             val isLiked = likeOverrides[song.videoId] == LikeStatus.LIKE
 
                             ClipTrackRow(
-                                song = song,
+                                recommendation = rec,
+                                isSearching = uiState.isSearching,
                                 isActive = isActive,
                                 playback = if (isActive) playback else null,
                                 highlight = highlight,
                                 isAdded = isAdded,
                                 isAdding = isAdding,
                                 isLiked = isLiked,
+                                signedIn = signedIn,
                                 hasTargetPlaylist = uiState.targetPlaylist != null,
                                 onTap = {
                                     haptics.play(if (isActive && playback.isPlaying) Haptic.Pause else Haptic.Resume)
@@ -357,6 +382,10 @@ fun ClipDiscoverScreen(
                                         onSignIn()
                                     }
                                 },
+                                onQuickAddSuggested = { match ->
+                                    haptics.play(Haptic.Select)
+                                    if (signedIn) onQuickAddSuggestedPlaylist(song, match) else onSignIn()
+                                },
                                 onLongPressAdd = {
                                     haptics.play(Haptic.Tap)
                                     if (signedIn) onOpenMultiPlaylistPicker(song) else onSignIn()
@@ -370,7 +399,15 @@ fun ClipDiscoverScreen(
                                 },
                                 onToggleLike = {
                                     haptics.play(Haptic.Select)
-                                    onToggleLike(song)
+                                    onToggleLike(song, !isLiked)
+                                },
+                                onDismiss = {
+                                    haptics.play(Haptic.ToggleOff)
+                                    onDismissSong(song)
+                                },
+                                onMuteArtist = {
+                                    haptics.play(Haptic.ToggleOff)
+                                    onMuteArtist(song)
                                 },
                                 onOpenArtist = { onOpenArtist(song) },
                             )
@@ -430,6 +467,94 @@ fun ClipDiscoverScreen(
                 showTargetSheet = false
             },
             onDismiss = { showTargetSheet = false },
+        )
+    }
+}
+
+/** A7: Compact 3-mode Exploration <-> Precision dial. */
+@Composable
+private fun DiscoveryModeRow(
+    selectedMode: DiscoveryMode,
+    onSelect: (DiscoveryMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pillShape = RoundedCornerShape(percent = 50)
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DiscoveryModeChip(
+            label = stringResource(R.string.clip_discover_mode_precise),
+            icon = Icons.Rounded.TrackChanges,
+            selected = selectedMode == DiscoveryMode.PRECISE,
+            shape = pillShape,
+            onClick = { onSelect(DiscoveryMode.PRECISE) },
+            modifier = Modifier.weight(1f),
+        )
+        DiscoveryModeChip(
+            label = stringResource(R.string.clip_discover_mode_balanced),
+            icon = Icons.Rounded.Tune,
+            selected = selectedMode == DiscoveryMode.BALANCED,
+            shape = pillShape,
+            onClick = { onSelect(DiscoveryMode.BALANCED) },
+            modifier = Modifier.weight(1f),
+        )
+        DiscoveryModeChip(
+            label = stringResource(R.string.clip_discover_mode_explore),
+            icon = Icons.Rounded.Explore,
+            selected = selectedMode == DiscoveryMode.EXPLORE,
+            shape = pillShape,
+            onClick = { onSelect(DiscoveryMode.EXPLORE) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun DiscoveryModeChip(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    shape: RoundedCornerShape,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) AccentRed.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        label = "modeChipBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) AccentRed.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline,
+        label = "modeChipBorder",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) AccentRed else MaterialTheme.colorScheme.onSurfaceVariant,
+        label = "modeChipFg",
+    )
+    Row(
+        modifier = modifier
+            .height(32.dp)
+            .clip(shape)
+            .background(bg)
+            .border(0.6.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -601,27 +726,33 @@ private fun MoodChipRow(
     }
 }
 
-/** One previewable song row with Instagram-Notes-style circular progress artwork, 1-tap add, and expandable heatmap scrubber. */
+/** One previewable song row with circular progress artwork, transparent reason tag (A8), 1-tap add, and mini heatmap scrubber. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ClipTrackRow(
-    song: Song,
+    recommendation: RankedRecommendation,
+    isSearching: Boolean,
     isActive: Boolean,
     playback: PreviewPlaybackState?,
     highlight: HighlightInfo?,
     isAdded: Boolean,
     isAdding: Boolean,
     isLiked: Boolean,
+    signedIn: Boolean,
     hasTargetPlaylist: Boolean,
     onTap: () -> Unit,
     onSeekFraction: (Float) -> Unit,
     onQuickAdd: () -> Unit,
+    onQuickAddSuggested: (PlaylistMatch) -> Unit,
     onLongPressAdd: () -> Unit,
     onPlayFull: () -> Unit,
     onOpenMultiPicker: () -> Unit,
     onToggleLike: () -> Unit,
+    onDismiss: () -> Unit,
+    onMuteArtist: () -> Unit,
     onOpenArtist: () -> Unit,
 ) {
+    val song = recommendation.song
     var menuOpen by remember { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(14.dp)
     val containerColor by animateColorAsState(
@@ -689,7 +820,6 @@ private fun ClipTrackRow(
                         }
                     }
                 } else {
-                    // Subtle play hint badge in corner
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -711,7 +841,7 @@ private fun ClipTrackRow(
 
             Spacer(Modifier.width(12.dp))
 
-            // Song title, artist, and highlight badge
+            // Song title, artist, and transparent reason / highlight badge (A8)
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -730,34 +860,37 @@ private fun ClipTrackRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (highlight != null && highlight.start.source != BestPartStart.Source.FALLBACK) {
+
+                val reasonText = if (!isSearching) reasonLabel(recommendation.reason) else null
+                val highlightText = if (highlight != null && highlight.start.source != BestPartStart.Source.FALLBACK) {
+                    stringResource(
+                        if (highlight.start.source == BestPartStart.Source.HEATMAP) {
+                            R.string.clip_discover_badge_most_replayed
+                        } else {
+                            R.string.clip_discover_badge_chorus
+                        },
+                        formatMillis(highlight.start.startMs),
+                    )
+                } else {
+                    null
+                }
+                val combinedMeta = listOfNotNull(reasonText, highlightText).joinToString(" · ")
+                if (combinedMeta.isNotEmpty()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        val hotIcon = (highlight?.start?.source == BestPartStart.Source.HEATMAP) ||
+                            recommendation.reason is RecommendationReason.StrongHook ||
+                            recommendation.reason is RecommendationReason.PlaylistFit
                         Icon(
-                            imageVector = if (highlight.start.source == BestPartStart.Source.HEATMAP) {
-                                Icons.Rounded.LocalFireDepartment
-                            } else {
-                                Icons.Rounded.MusicNote
-                            },
+                            imageVector = if (hotIcon) Icons.Rounded.LocalFireDepartment else Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = if (highlight.start.source == BestPartStart.Source.HEATMAP) {
-                                AccentRed.copy(alpha = 0.9f)
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            tint = if (hotIcon) AccentRed.copy(alpha = 0.88f) else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(12.dp),
                         )
                         Text(
-                            text = stringResource(
-                                if (highlight.start.source == BestPartStart.Source.HEATMAP) {
-                                    R.string.clip_discover_badge_most_replayed
-                                } else {
-                                    R.string.clip_discover_badge_chorus
-                                },
-                                formatMillis(highlight.start.startMs),
-                            ),
+                            text = combinedMeta,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -771,11 +904,7 @@ private fun ClipTrackRow(
 
             // 1-tap Add to Target Playlist button (long press opens multi-playlist picker)
             val addBg by animateColorAsState(
-                targetValue = when {
-                    isAdded -> ADDED_GREEN
-                    hasTargetPlaylist -> MaterialTheme.colorScheme.surfaceVariant
-                    else -> MaterialTheme.colorScheme.surfaceVariant
-                },
+                targetValue = if (isAdded) ADDED_GREEN else MaterialTheme.colorScheme.surfaceVariant,
                 label = "addBtnBg",
             )
             val addFg by animateColorAsState(
@@ -884,11 +1013,30 @@ private fun ClipTrackRow(
                             },
                         )
                     }
+                    if (!isSearching) {
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline)
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.clip_discover_dismiss)) },
+                            leadingIcon = { Icon(Icons.Rounded.NotInterested, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onDismiss()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.clip_discover_mute_artist)) },
+                            leadingIcon = { Icon(Icons.Rounded.Block, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onMuteArtist()
+                            },
+                        )
+                    }
                 }
             }
         }
 
-        // Expandable mini YouTube Most Replayed heatmap scrubber for the active preview
+        // Expandable mini YouTube Most Replayed heatmap scrubber + quick actions for active preview
         AnimatedVisibility(
             visible = isActive && playback != null,
             enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
@@ -905,13 +1053,50 @@ private fun ClipTrackRow(
                     elapsedMs = playback.elapsedMs,
                     trackDurationMs = trackDur,
                     error = playback.error,
+                    showDismiss = !isSearching,
+                    suggestedMatch = recommendation.suggestedPlaylist.takeIf { signedIn && !hasTargetPlaylist },
                     onSeekFraction = onSeekFraction,
                     onPlayFull = onPlayFull,
+                    onDismiss = onDismiss,
+                    onQuickAddSuggested = onQuickAddSuggested,
                     modifier = Modifier.padding(top = 10.dp),
                 )
             }
         }
     }
+}
+
+@Composable
+private fun reasonLabel(reason: RecommendationReason): String = when (reason) {
+    is RecommendationReason.PlaylistFit -> stringResource(
+        R.string.clip_discover_reason_playlist_fit,
+        reason.playlistTitle,
+        reason.matchPercent,
+    )
+    RecommendationReason.StrongHook -> stringResource(R.string.clip_discover_reason_strong_hook)
+    is RecommendationReason.SimilarToArtist -> stringResource(
+        R.string.clip_discover_reason_similar_artist,
+        reason.artistName,
+    )
+    is RecommendationReason.CrossPlatformGem -> stringResource(
+        R.string.clip_discover_reason_cross_platform,
+        reason.artistName,
+    )
+    is RecommendationReason.DeepCut -> stringResource(
+        R.string.clip_discover_reason_deep_cut,
+        reason.artistName,
+    )
+    is RecommendationReason.TimeOfDayVibe -> stringResource(
+        when (reason.slot) {
+            TimeSlot.MORNING -> R.string.clip_discover_reason_time_morning
+            TimeSlot.DAY -> R.string.clip_discover_reason_time_day
+            TimeSlot.EVENING -> R.string.clip_discover_reason_time_evening
+            TimeSlot.NIGHT -> R.string.clip_discover_reason_time_night
+        },
+    )
+    RecommendationReason.SessionAdapted -> stringResource(R.string.clip_discover_reason_session)
+    RecommendationReason.TrendingMatch -> stringResource(R.string.clip_discover_reason_trending)
+    RecommendationReason.FreshDiscovery -> stringResource(R.string.clip_discover_reason_fresh)
 }
 
 @Composable
@@ -967,8 +1152,12 @@ private fun ExpandableHeatmapScrubber(
     elapsedMs: Long,
     trackDurationMs: Long,
     error: String?,
+    showDismiss: Boolean,
+    suggestedMatch: PlaylistMatch?,
     onSeekFraction: (Float) -> Unit,
     onPlayFull: () -> Unit,
+    onDismiss: () -> Unit,
+    onQuickAddSuggested: (PlaylistMatch) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val bars = remember(heatmap) { resampleHeatmap(heatmap, BAR_COUNT) }
@@ -1068,25 +1257,87 @@ private fun ExpandableHeatmapScrubber(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showDismiss) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(0.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(percent = 50))
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotInterested,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.clip_discover_dismiss),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(0.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(percent = 50))
+                        .clickable(onClick = onPlayFull)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.clip_discover_play_full),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+
+        // A2: One-tap smart playlist match pill when no target playlist is manually pinned
+        if (suggestedMatch != null) {
+            Spacer(Modifier.height(6.dp))
+            Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(percent = 50))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(0.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(percent = 50))
-                    .clickable(onClick = onPlayFull)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .background(AccentRed.copy(alpha = 0.14f))
+                    .border(0.5.dp, AccentRed.copy(alpha = 0.45f), RoundedCornerShape(percent = 50))
+                    .clickable { onQuickAddSuggested(suggestedMatch) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
+                    imageVector = Icons.Rounded.PlaylistAdd,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = AccentRed,
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = stringResource(R.string.clip_discover_play_full),
+                    text = stringResource(
+                        R.string.clip_discover_suggest_playlist_chip,
+                        suggestedMatch.playlistTitle,
+                        suggestedMatch.matchPercent,
+                    ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = AccentRed,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -1370,7 +1621,6 @@ private const val BAR_COUNT = 44
 private fun resampleHeatmap(heatmap: Heatmap?, bars: Int): FloatArray {
     val src = heatmap?.intensity
     if (src.isNullOrEmpty()) {
-        // Soft synthetic baseline waveform when YouTube has no heatmap yet.
         return FloatArray(bars) { i ->
             val t = i.toFloat() / (bars - 1).coerceAtLeast(1)
             (0.32f + 0.28f * kotlin.math.sin(t * Math.PI).toFloat()).coerceIn(0.2f, 0.7f)

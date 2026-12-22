@@ -74,6 +74,8 @@ fun ClipDiscoverRouteHost(
             addedMessage = { title -> context.getString(R.string.clip_discover_added_to_named, title) },
             alreadyThereMessage = { context.getString(R.string.song_already_in_playlist) },
             failedMessage = { context.getString(R.string.failed) },
+            dismissedMessage = { context.getString(R.string.clip_discover_dismissed_notice) },
+            mutedArtistMessage = { artist -> context.getString(R.string.clip_discover_muted_artist_notice, artist) },
         )
     }
 
@@ -112,21 +114,28 @@ fun ClipDiscoverRouteHost(
         onSearchSubmit = controller::submitSearch,
         onSelectTab = controller::selectTab,
         onSelectMood = controller::selectMood,
+        onSelectDiscoveryMode = controller::selectDiscoveryMode,
         onRefresh = controller::refresh,
         onToggleAutoAdvance = controller::toggleAutoAdvance,
         onSelectTargetPlaylist = { controller.selectTargetPlaylist(it) },
         onTrackTap = controller::onTrackTap,
         onSeekFraction = controller::seekWindowFraction,
         onQuickAdd = { song -> controller.quickAddToTarget(song) },
+        onQuickAddSuggestedPlaylist = { song, match -> controller.quickAddToMatch(song, match) },
         onOpenMultiPlaylistPicker = { song ->
             controller.stopPreview()
             onOpenPlaylistPicker(song)
         },
         onPlayFullSong = { song ->
-            controller.stopPreview()
+            controller.onPromoteToFullPlay(song)
             onPlayFullSong(song)
         },
-        onToggleLike = { song -> viewModel.toggleLike(song.videoId) },
+        onToggleLike = { song, becameLiked ->
+            viewModel.toggleLike(song.videoId)
+            controller.onLikedSong(song, becameLiked)
+        },
+        onDismissSong = controller::dismissSong,
+        onMuteArtist = controller::muteArtist,
         onOpenArtist = { song ->
             song.artistId?.let { id ->
                 controller.stopPreview()

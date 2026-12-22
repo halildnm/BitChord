@@ -1738,4 +1738,24 @@
     <string name="clip_discover_mood_party">Parti</string>
     <string name="clip_discover_mood_night">Gece</string>
     <string name="clip_discover_mood_workout">Antrenman</string>
+    <string name="clip_discover_mode_precise">Tam İsabet</string>
+    <string name="clip_discover_mode_balanced">Dengeli</string>
+    <string name="clip_discover_mode_explore">Yeni Sular</string>
+    <string name="clip_discover_reason_playlist_fit">%1$s · %%%2$d uyum</string>
+    <string name="clip_discover_reason_strong_hook">Güçlü nakarat</string>
+    <string name="clip_discover_reason_similar_artist">%1$s sevenlerin favorisi</string>
+    <string name="clip_discover_reason_cross_platform">%1$s · çapraz keşif</string>
+    <string name="clip_discover_reason_deep_cut">%1$s · gizli hazine</string>
+    <string name="clip_discover_reason_time_morning">Sabah zevkine uygun</string>
+    <string name="clip_discover_reason_time_day">Gündüz zevkine uygun</string>
+    <string name="clip_discover_reason_time_evening">Akşam zevkine uygun</string>
+    <string name="clip_discover_reason_time_night">Gece zevkine uygun</string>
+    <string name="clip_discover_reason_session">Anlık ruh haline uyarlandı</string>
+    <string name="clip_discover_reason_trending">Trendlerde · zevkine yakın</string>
+    <string name="clip_discover_reason_fresh">Yeni keşif</string>
+    <string name="clip_discover_dismiss">Bunu önerme</string>
+    <string name="clip_discover_dismissed_notice">Önerilerden gizlendi</string>
+    <string name="clip_discover_mute_artist">Bu sanatçıyı önerme</string>
+    <string name="clip_discover_muted_artist_notice">%1$s artık önerilmeyecek</string>
+    <string name="clip_discover_suggest_playlist_chip">+ %1$s (%%%2$d)</string>
 </resources>

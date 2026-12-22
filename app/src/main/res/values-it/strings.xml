@@ -1725,4 +1725,24 @@
     <string name="clip_discover_mood_party">Party</string>
     <string name="clip_discover_mood_night">Late Night</string>
     <string name="clip_discover_mood_workout">Workout</string>
+    <string name="clip_discover_mode_precise">Precise</string>
+    <string name="clip_discover_mode_balanced">Balanced</string>
+    <string name="clip_discover_mode_explore">Explore</string>
+    <string name="clip_discover_reason_playlist_fit">%1$s · %2$d%% match</string>
+    <string name="clip_discover_reason_strong_hook">Strong chorus hook</string>
+    <string name="clip_discover_reason_similar_artist">Fans of %1$s love this</string>
+    <string name="clip_discover_reason_cross_platform">Similar to %1$s</string>
+    <string name="clip_discover_reason_deep_cut">Deep cut · %1$s</string>
+    <string name="clip_discover_reason_time_morning">Fits your morning vibe</string>
+    <string name="clip_discover_reason_time_day">Fits your daytime vibe</string>
+    <string name="clip_discover_reason_time_evening">Fits your evening vibe</string>
+    <string name="clip_discover_reason_time_night">Fits your late-night vibe</string>
+    <string name="clip_discover_reason_session">Adapted to your session</string>
+    <string name="clip_discover_reason_trending">Trending · matches your taste</string>
+    <string name="clip_discover_reason_fresh">Fresh discovery</string>
+    <string name="clip_discover_dismiss">Not interested</string>
+    <string name="clip_discover_dismissed_notice">Hidden from suggestions</string>
+    <string name="clip_discover_mute_artist">Don\'t recommend this artist</string>
+    <string name="clip_discover_muted_artist_notice">Won\'t recommend %1$s</string>
+    <string name="clip_discover_suggest_playlist_chip">+ %1$s (%2$d%%)</string>
 </resources>

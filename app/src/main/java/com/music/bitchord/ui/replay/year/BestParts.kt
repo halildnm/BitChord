@@ -46,6 +46,8 @@ data class HighlightInfo(
     val start: BestPartStart,
     val heatmap: Heatmap?,
     val durationMs: Long,
+    /** 0..1 score measuring how sharply listeners replay the chorus/hook (A4). */
+    val hookiness: Float = 0f,
 )
 
 object BestParts {
@@ -90,7 +92,12 @@ object BestParts {
         // A fallback is not remembered: the network may be back next time.
         if (result.source != BestPartStart.Source.FALLBACK) {
             starts[song.videoId] = result
-            highlights[song.videoId] = HighlightInfo(result, heat, durationMs)
+            highlights[song.videoId] = HighlightInfo(
+                start = result,
+                heatmap = heat,
+                durationMs = durationMs,
+                hookiness = BestPart.hookiness(heat, durationMs),
+            )
         }
         return result
     }
@@ -126,7 +133,12 @@ object BestParts {
             val lines = syncedLines(context, song, durationMs, timeoutMs = lyricsTimeoutMs).orEmpty()
             BestPart.pick(heat, lines, durationMs)
         }
-        val info = HighlightInfo(start = start, heatmap = heat, durationMs = durationMs)
+        val info = HighlightInfo(
+            start = start,
+            heatmap = heat,
+            durationMs = durationMs,
+            hookiness = BestPart.hookiness(heat, durationMs),
+        )
         if (start.source != BestPartStart.Source.FALLBACK) {
             starts.putIfAbsent(song.videoId, start)
             highlights[song.videoId] = info

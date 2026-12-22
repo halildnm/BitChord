@@ -183,6 +183,55 @@ object BestPart {
         return jump * seg
     }
 
+    /**
+     * How strongly listeners replay the song's peak hook/chorus relative to the
+     * surrounding trend, normalized to `0f..1f` (A4: Heatmap Hookiness Score).
+     *
+     * Songs with a sharp, unmistakable chorus or viral drop produce a prominent
+     * spike above their median trend (e.g. `rise >= 0.45 -> 0.85..1.0`), whereas
+     * flat curves return `0f`.
+     */
+    fun hookiness(heat: Heatmap?, durationMs: Long = 0): Float {
+        if (heat == null) return 0f
+        val duration = durationMs.takeIf { it > 0 } ?: heat.durationMs
+        val n = heat.intensity.size
+        if (duration < MIN_SONG_MS || n < MIN_MARKERS) return 0f
+        val seg = heat.segmentMs
+
+        val half = (SMOOTH_HALF_MS / seg).roundToInt().coerceAtLeast(1)
+        val smooth = FloatArray(n) { i ->
+            var sum = 0f
+            var count = 0
+            for (j in (i - half).coerceAtLeast(0)..(i + half).coerceAtMost(n - 1)) {
+                sum += heat.intensity[j]
+                count++
+            }
+            sum / count
+        }
+        val wide = (TREND_HALF_MS / seg).roundToInt().coerceAtLeast(3)
+        val trend = FloatArray(n) { i ->
+            val from = (i - wide).coerceAtLeast(1)
+            val to = (i + wide).coerceAtMost(n - 1)
+            val window = (from..to).map { smooth[it] }.sorted()
+            window[window.size / 2]
+        }
+
+        fun rise(i: Int) = smooth[i] / trend[i].coerceAtLeast(TREND_FLOOR) - 1f
+
+        val head = maxOf(SKIP_HEAD_MS, 2 * seg)
+        val candidates = (0 until n).filter { i -> i * seg >= head && i * seg <= duration - SKIP_TAIL_MS }
+        if (candidates.isEmpty()) return 0f
+        val peak = candidates.maxBy { rise(it) }
+        val peakRise = rise(peak)
+        val peakLift = smooth[peak] - trend[peak]
+        if (peakRise < MIN_RISE || peakLift < MIN_LIFT) return 0f
+
+        // Saturating blend of relative rise and absolute lift into 0..1.
+        val riseNorm = ((peakRise - MIN_RISE) / 0.65f).coerceIn(0f, 1f)
+        val liftNorm = ((peakLift - MIN_LIFT) / 0.30f).coerceIn(0f, 1f)
+        return (0.25f + 0.75f * (0.65f * riseNorm + 0.35f * liftNorm)).coerceIn(0f, 1f)
+    }
+
     // ── The words ───────────────────────────────────────────────────────────
 
     /**

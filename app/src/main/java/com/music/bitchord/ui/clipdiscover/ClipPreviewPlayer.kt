@@ -69,6 +69,8 @@ class ClipPreviewPlayer(
     private val scope: CoroutineScope,
     private val onWillStartAudio: () -> Unit,
     private val onClipFinished: (finishedVideoId: String) -> Boolean,
+    private val onPreviewDwellSettled: (videoId: String, dwellMs: Long) -> Unit = { _, _ -> },
+    private val onLongDwellReached: (videoId: String) -> Unit = {},
 ) {
     private class Deck(val player: ExoPlayer) {
         var videoId: String? = null
@@ -81,6 +83,9 @@ class ClipPreviewPlayer(
     private var loadJob: Job? = null
     private var tickerJob: Job? = null
     private var released = false
+    private var activeDwellVideoId: String? = null
+    private var activeDwellMs: Long = 0L
+    private var longDwellNotified: Boolean = false
 
     private val _state = MutableStateFlow(PreviewPlaybackState())
     val state: StateFlow<PreviewPlaybackState> = _state.asStateFlow()
@@ -108,6 +113,10 @@ class ClipPreviewPlayer(
         clipDurationMs: Long = ClipWindowMath.DEFAULT_CLIP_DURATION_MS,
     ) {
         if (released) return
+        settleActiveDwell()
+        activeDwellVideoId = song.videoId
+        activeDwellMs = 0L
+        longDwellNotified = false
         val window = ClipWindowMath.clampWindow(startMs, trackDurationMs, clipDurationMs)
         loadJob?.cancel()
         tickerJob?.cancel()
@@ -278,6 +287,7 @@ class ClipPreviewPlayer(
     /** Stops and fades out active preview playback cleanly. */
     fun stop() {
         if (released) return
+        settleActiveDwell()
         loadJob?.cancel()
         tickerJob?.cancel()
         decks.forEach { fadeOutAndStop(it, STOP_FADE_MS) }
@@ -287,6 +297,7 @@ class ClipPreviewPlayer(
     /** Releases both ExoPlayer decks permanently using an independent scope for fade-out. */
     fun release() {
         if (released) return
+        settleActiveDwell()
         released = true
         loadJob?.cancel()
         tickerJob?.cancel()
@@ -315,6 +326,13 @@ class ClipPreviewPlayer(
             while (isActive && !released && decks[live] === deck && deck.videoId == videoId) {
                 val snapshot = _state.value
                 if (deck.player.isPlaying) {
+                    if (activeDwellVideoId == videoId) {
+                        activeDwellMs += TICK_MS
+                        if (!longDwellNotified && activeDwellMs >= LONG_DWELL_MS) {
+                            longDwellNotified = true
+                            onLongDwellReached(videoId)
+                        }
+                    }
                     val pos = deck.player.currentPosition
                     val elapsed = (pos - snapshot.clipStartMs).coerceAtLeast(0L)
                     if (elapsed >= snapshot.clipDurationMs) {
@@ -430,5 +448,15 @@ class ClipPreviewPlayer(
         const val LOOP_FADE_IN_MS = 240L
         const val STEP_MS = 16L
         const val TICK_MS = 50L
+        const val LONG_DWELL_MS = 12_000L
+    }
+
+    private fun settleActiveDwell() {
+        val id = activeDwellVideoId ?: return
+        val dwell = activeDwellMs
+        activeDwellVideoId = null
+        activeDwellMs = 0L
+        longDwellNotified = false
+        if (dwell > 0L) onPreviewDwellSettled(id, dwell)
     }
 }

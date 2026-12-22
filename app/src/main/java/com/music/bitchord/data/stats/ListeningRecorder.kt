@@ -3,6 +3,8 @@ package com.music.bitchord.data.stats
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.durationMillis
+import com.music.bitchord.data.taste.TasteBrain
+import com.music.bitchord.data.taste.TasteSignal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,9 +46,12 @@ import kotlin.math.min
 object ListeningRecorder {
 
     private var currentId: String? = null
+    private var currentSong: Song? = null
+    private var currentDurationMs: Long = 0L
     private var lastSampleAt: Long = 0L
     private var playedThisTrack: Long = 0L
     private var playCounted = false
+    private var completedCounted = false
     private var samplesSinceFlush = 0
 
     /**
@@ -60,12 +65,16 @@ object ListeningRecorder {
     fun onSample(song: Song, durationMs: Long) {
         val now = System.currentTimeMillis()
         if (song.videoId != currentId) {
+            settlePreviousTrackTaste()
             // A new track anchors the clock and contributes nothing yet — see
             // the class note on undercounting.
             currentId = song.videoId
+            currentSong = song
+            currentDurationMs = durationMs.takeIf { it > 0L } ?: song.durationMillis()
             lastSampleAt = now
             playedThisTrack = 0L
             playCounted = false
+            completedCounted = false
             return
         }
         val step = (now - lastSampleAt).coerceIn(0L, MAX_STEP_MS)
@@ -74,15 +83,25 @@ object ListeningRecorder {
         playedThisTrack += step
 
         val length = durationMs.takeIf { it > 0 } ?: song.durationMillis()
+        if (length > 0L) currentDurationMs = length
         val threshold = if (length > 0) {
             min(length / 2, PLAY_CEILING_MS).coerceAtLeast(PLAY_FLOOR_MS)
         } else {
             PLAY_FLOOR_MS
         }
         val counts = !playCounted && playedThisTrack >= threshold
-        if (counts) playCounted = true
+        if (counts) {
+            playCounted = true
+            TasteBrain.record(enriched(song), TasteSignal.MAIN_PLAYED)
+        }
+        if (!completedCounted && length >= PLAY_FLOOR_MS && playedThisTrack >= (length * 85L) / 100L) {
+            completedCounted = true
+            TasteBrain.record(enriched(song), TasteSignal.MAIN_COMPLETED)
+        }
 
-        ListeningStats.record(enriched(song), step, counts)
+        val enrichedSong = enriched(song)
+        currentSong = enrichedSong
+        ListeningStats.record(enrichedSong, step, counts)
 
         if (++samplesSinceFlush >= FLUSH_EVERY) {
             samplesSinceFlush = 0
@@ -100,10 +119,22 @@ object ListeningRecorder {
     @Synchronized
     fun onStopped() {
         currentId = null
+        currentSong = null
+        currentDurationMs = 0L
         playedThisTrack = 0L
         playCounted = false
+        completedCounted = false
         samplesSinceFlush = 0
         ListeningStats.flush()
+    }
+
+    private fun settlePreviousTrackTaste() {
+        val prev = currentSong ?: return
+        if (prev.isPodcast) return
+        // Heard enough to judge (>= 2s), skipped quickly (< 18s) before qualifying as a play.
+        if (!playCounted && playedThisTrack in QUICK_SKIP_MIN_MS..QUICK_SKIP_MAX_MS) {
+            TasteBrain.record(prev, TasteSignal.MAIN_QUICK_SKIP)
+        }
     }
 
     // ── Filling in what the queue didn't carry ──────────────────────────────
@@ -186,6 +217,10 @@ object ListeningRecorder {
 
     /** Six ticks — about half a minute of listening between disk writes. */
     private const val FLUSH_EVERY = 6
+
+    /** Tracks switched away within this window count as quick-skip negative taste signals. */
+    private const val QUICK_SKIP_MIN_MS = 2_000L
+    private const val QUICK_SKIP_MAX_MS = 18_000L
 
     /** What a YouTube video id looks like, and nothing else this app plays does. */
     private const val YOUTUBE_ID_LENGTH = 11

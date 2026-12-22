@@ -6,9 +6,22 @@ import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.TopPickMood
 import com.music.bitchord.data.model.WatchTarget
+import com.music.bitchord.data.stats.ArtistFacts
+import com.music.bitchord.data.taste.CandidateSource
+import com.music.bitchord.data.taste.DiscoveryCandidate
+import com.music.bitchord.data.taste.DiscoveryMode
+import com.music.bitchord.data.taste.DiscoverySources
+import com.music.bitchord.data.taste.PlaylistDna
+import com.music.bitchord.data.taste.RankedRecommendation
+import com.music.bitchord.data.taste.SessionTasteState
+import com.music.bitchord.data.taste.TasteBrain
+import com.music.bitchord.data.taste.TasteRanker
+import com.music.bitchord.data.taste.normalizePrimaryArtist
+import com.music.bitchord.ui.replay.year.BestParts
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import java.time.LocalDateTime
 import java.util.Locale
 import kotlin.random.Random
 
@@ -35,7 +48,7 @@ object ClipWindowMath {
     }
 
     /**
-     * Computes a safe [startMs, startMs + durationMs] preview window inside a
+     * Computes a safe `[startMs, startMs + durationMs]` preview window inside a
      * track of [trackDurationMs] (or unconstrained when [trackDurationMs] <= 0).
      */
     fun clampWindow(
@@ -60,7 +73,7 @@ object ClipWindowMath {
         )
     }
 
-    /** Maps a scrubber fraction in [0f, 1f] onto a clamped preview window start. */
+    /** Maps a scrubber fraction in `[0f, 1f]` onto a clamped preview window start. */
     fun startForFraction(
         fraction: Float,
         trackDurationMs: Long,
@@ -73,11 +86,10 @@ object ClipWindowMath {
 }
 
 /**
- * Multi-signal discovery & blending engine that powers Instagram-Notes-style
- * rapid song discovery for BitChord playlists.
+ * Multi-signal discovery & TasteBrain-powered ranking feed for Clip Discover.
  *
- * Pure mixing, deduplication, and artist-diversity logic is separated from the
- * network loaders so it can be thoroughly verified with JVM unit tests.
+ * Pure mixing, deduplication, and artist-diversity helpers remain standalone so
+ * JVM unit tests verify them directly without Android or network dependencies.
  */
 object ClipDiscoverFeed {
 
@@ -86,19 +98,21 @@ object ClipDiscoverFeed {
     const val DEFAULT_MAX_PER_ARTIST = 2
 
     /**
-     * Builds the personalized "For You" discovery batch by blending:
-     * 1. Discover Mix / Supermix (when signed in)
-     * 2. Radio stations seeded from 3–4 random recent/top tracks
-     * 3. Home Quick Picks
-     * 4. Trending tracks as a discovery floor when signed out or sparse
+     * Builds the personalized "For You" feed by pulling candidates from 5
+     * independent graphs (YTM Mix, YTM Track Radios, Home Quick Picks,
+     * 2-Hop Similar Artists + Deep Cuts, and Deezer Cross-Platform Related)
+     * and scoring them with [TasteRanker] across A1–A8.
      */
-    suspend fun loadForYou(
+    suspend fun loadRankedForYou(
         homeShelves: List<HomeShelf> = emptyList(),
         localSongs: List<Song> = emptyList(),
+        mode: DiscoveryMode = DiscoveryMode.BALANCED,
+        session: SessionTasteState = SessionTasteState(),
+        targetPlaylistDna: PlaylistDna? = null,
         excludeVideoIds: Set<String> = emptySet(),
         seenVideoIds: Set<String> = emptySet(),
         random: Random = Random.Default,
-    ): Result<List<Song>> = runCatching {
+    ): Result<List<RankedRecommendation>> = runCatching {
         coroutineScope {
             val historyAsync = async { YtMusicRepository.recentHistory().getOrNull().orEmpty() }
             val mixesAsync = async { YtMusicRepository.mixedForYou().getOrNull().orEmpty() }
@@ -121,129 +135,246 @@ object ClipDiscoverFeed {
                 val playlistId = discoverOrSupermix?.browseId?.removePrefix("VL") ?: return@async emptyList()
                 YtMusicRepository.watchQueue(WatchTarget(playlistId = playlistId))
                     .getOrNull().orEmpty().shuffled(random)
+                    .mapIndexed { idx, song ->
+                        DiscoveryCandidate(song, CandidateSource.YTM_MIX, seedLabel = discoverOrSupermix.title, sourceRank = idx)
+                    }
             }
 
             val seedPool = (history.take(30) + localSongs.take(20))
                 .filter(::isPlayableYouTubeSong)
                 .distinctBy { it.videoId }
-            val seeds = seedPool.shuffled(random).take(3)
-            val radioBuckets = seeds.map { seed ->
+            val radioSeeds = seedPool.shuffled(random).take(3)
+            val radioAsync = radioSeeds.map { seed ->
                 async {
                     YtMusicRepository.radio(seed.videoId).getOrNull().orEmpty()
-                        .drop(1) // Drop the seed itself to keep discovery fresh.
+                        .drop(1)
                         .shuffled(random)
+                        .mapIndexed { idx, song ->
+                            DiscoveryCandidate(song, CandidateSource.YTM_RADIO, seedLabel = seed.artist, sourceRank = idx)
+                        }
                 }
-            }.awaitAll()
-
-            val mixTracks = mixTracksAsync.await()
-            val quickPicks = quickPicksAsync.await().shuffled(random)
-
-            val buckets = buildList {
-                if (mixTracks.isNotEmpty()) add(mixTracks)
-                addAll(radioBuckets.filter { it.isNotEmpty() })
-                if (quickPicks.isNotEmpty()) add(quickPicks)
-            }.ifEmpty {
-                // Signed-out or cold account fallback: regional trending & charts.
-                listOf(YtMusicRepository.trendingSongs().getOrNull().orEmpty().shuffled(random))
             }
 
-            val fresh = blendBuckets(
-                buckets = buckets,
-                excludeVideoIds = excludeVideoIds + seenVideoIds,
-                limit = DEFAULT_BATCH_SIZE,
-                maxPerArtist = DEFAULT_MAX_PER_ARTIST,
-            )
-            if (fresh.size >= 10) {
-                fresh
-            } else {
-                // If the user refreshed many times and exhausted unseen tracks, relax seen exclusion.
-                blendBuckets(
-                    buckets = buckets,
-                    excludeVideoIds = excludeVideoIds,
-                    limit = DEFAULT_BATCH_SIZE,
-                    maxPerArtist = DEFAULT_MAX_PER_ARTIST,
+            // Cross-source artist seeds: combine TasteBrain's learned favorites with recent/local artists.
+            val brainTopArtists = TasteBrain.engine.topLikedArtists(limit = 6)
+            val historyArtists = (history.take(25) + localSongs.take(15))
+                .map { it.artist.split(",", " & ", " feat", " ft.").first().trim() }
+                .filter { it.isNotBlank() }
+                .distinctBy(::normalizePrimaryArtist)
+            val familiarKeys = (brainTopArtists + historyArtists.map(::normalizePrimaryArtist)).toSet()
+            val artistSeeds = (brainTopArtists + historyArtists).distinctBy(::normalizePrimaryArtist)
+            val muted = TasteBrain.engine.mutedArtists()
+
+            val twoHopAsync = async {
+                DiscoverySources.fetchTwoHopAndDeepCuts(
+                    seedArtistNames = artistSeeds,
+                    familiarArtistKeys = familiarKeys,
+                    mutedArtists = muted,
+                    random = random,
                 )
             }
+            val deezerAsync = async {
+                DiscoverySources.fetchDeezerCrossPlatform(
+                    seedArtistNames = artistSeeds,
+                    familiarArtistKeys = familiarKeys,
+                    mutedArtists = muted,
+                    random = random,
+                )
+            }
+
+            val quickPickCandidates = quickPicksAsync.await().shuffled(random).mapIndexed { idx, song ->
+                DiscoveryCandidate(song, CandidateSource.YTM_MIX, sourceRank = idx)
+            }
+            val allCandidates = buildList {
+                addAll(mixTracksAsync.await())
+                addAll(radioAsync.awaitAll().flatten())
+                addAll(quickPickCandidates)
+                addAll(twoHopAsync.await())
+                addAll(deezerAsync.await())
+            }.ifEmpty {
+                YtMusicRepository.trendingSongs().getOrNull().orEmpty().shuffled(random).mapIndexed { idx, song ->
+                    DiscoveryCandidate(song, CandidateSource.TRENDING, sourceRank = idx)
+                }
+            }
+
+            rankWithFallback(
+                candidates = allCandidates,
+                mode = mode,
+                session = session,
+                targetPlaylistDna = targetPlaylistDna,
+                excludeVideoIds = excludeVideoIds,
+                seenVideoIds = seenVideoIds,
+                random = random,
+            )
         }
     }
 
-    /** Loads regional/global trending songs & chart hits. */
-    suspend fun loadTrending(
+    /** Loads regional/global trending hits personalized through [TasteRanker]. */
+    suspend fun loadRankedTrending(
+        mode: DiscoveryMode = DiscoveryMode.BALANCED,
+        session: SessionTasteState = SessionTasteState(),
+        targetPlaylistDna: PlaylistDna? = null,
         excludeVideoIds: Set<String> = emptySet(),
         seenVideoIds: Set<String> = emptySet(),
         random: Random = Random.Default,
-    ): Result<List<Song>> = YtMusicRepository.trendingSongs().map { raw ->
-        val fresh = blendBuckets(
-            buckets = listOf(raw),
-            excludeVideoIds = excludeVideoIds + seenVideoIds,
-            limit = DEFAULT_BATCH_SIZE,
-            maxPerArtist = DEFAULT_MAX_PER_ARTIST,
-        )
-        if (fresh.size >= 10) fresh
-        else blendBuckets(
-            buckets = listOf(raw.shuffled(random)),
+    ): Result<List<RankedRecommendation>> = YtMusicRepository.trendingSongs().map { raw ->
+        val candidates = raw.mapIndexed { idx, song ->
+            DiscoveryCandidate(song, CandidateSource.TRENDING, sourceRank = idx)
+        }
+        rankWithFallback(
+            candidates = candidates,
+            mode = mode,
+            session = session,
+            targetPlaylistDna = targetPlaylistDna,
             excludeVideoIds = excludeVideoIds,
-            limit = DEFAULT_BATCH_SIZE,
-            maxPerArtist = DEFAULT_MAX_PER_ARTIST,
+            seenVideoIds = seenVideoIds,
+            random = random,
         )
     }
 
-    /** Loads a mood-steered discovery feed via [TopPicks.moodStation]. */
-    suspend fun loadMood(
+    /** Loads a mood-steered discovery feed personalized through [TasteRanker]. */
+    suspend fun loadRankedMood(
         mood: TopPickMood,
+        mode: DiscoveryMode = DiscoveryMode.BALANCED,
+        session: SessionTasteState = SessionTasteState(),
+        targetPlaylistDna: PlaylistDna? = null,
         excludeVideoIds: Set<String> = emptySet(),
         seenVideoIds: Set<String> = emptySet(),
-    ): Result<List<Song>> = TopPicks.queue(TopPicks.moodStation(mood)).map { raw ->
-        val fresh = blendBuckets(
-            buckets = listOf(raw),
-            excludeVideoIds = excludeVideoIds + seenVideoIds,
-            limit = DEFAULT_BATCH_SIZE,
-            maxPerArtist = DEFAULT_MAX_PER_ARTIST,
-        )
-        if (fresh.size >= 10) fresh
-        else blendBuckets(
-            buckets = listOf(raw),
+        random: Random = Random.Default,
+    ): Result<List<RankedRecommendation>> = TopPicks.queue(TopPicks.moodStation(mood)).map { raw ->
+        val candidates = raw.mapIndexed { idx, song ->
+            DiscoveryCandidate(song, CandidateSource.MOOD_STATION, sourceRank = idx)
+        }
+        rankWithFallback(
+            candidates = candidates,
+            mode = mode,
+            session = session,
+            targetPlaylistDna = targetPlaylistDna,
             excludeVideoIds = excludeVideoIds,
-            limit = DEFAULT_BATCH_SIZE,
-            maxPerArtist = DEFAULT_MAX_PER_ARTIST,
+            seenVideoIds = seenVideoIds,
+            random = random,
         )
     }
 
     /**
-     * Loads discovery songs tailored to a target playlist by seeding up to 5
-     * radio stations from its existing tracks and excluding everything already
-     * in the playlist (by id and by normalized title/artist).
+     * Loads discovery songs tailored to a target playlist by combining 5-seed
+     * playlist radios + 2-hop similar artists + Deezer related artists off the
+     * playlist's core artists, scored tightly against [targetPlaylistDna].
      */
-    suspend fun loadForPlaylist(
+    suspend fun loadRankedForPlaylist(
         playlistSongs: List<Song>,
+        targetPlaylistDna: PlaylistDna?,
+        mode: DiscoveryMode = DiscoveryMode.BALANCED,
+        session: SessionTasteState = SessionTasteState(),
         seenVideoIds: Set<String> = emptySet(),
         random: Random = Random.Default,
-    ): Result<List<Song>> = runCatching {
+    ): Result<List<RankedRecommendation>> = runCatching {
         val seeds = pickPlaylistSeeds(playlistSongs, maxSeeds = 5, random = random)
         if (seeds.isEmpty()) return@runCatching emptyList()
-        val stations = coroutineScope {
-            seeds.map { seed ->
+
+        val playlistArtists = playlistSongs
+            .map { it.artist.split(",", " & ", " feat", " ft.").first().trim() }
+            .filter { it.isNotBlank() }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .take(5)
+            .map { it.key }
+        val familiarKeys = playlistArtists.map(::normalizePrimaryArtist).toSet()
+        val muted = TasteBrain.engine.mutedArtists()
+
+        val candidates = coroutineScope {
+            val radiosAsync = seeds.map { seed ->
                 async {
-                    YtMusicRepository.radio(seed.videoId).getOrNull().orEmpty().drop(1)
+                    YtMusicRepository.radio(seed.videoId).getOrNull().orEmpty()
+                        .drop(1)
+                        .mapIndexed { idx, song ->
+                            DiscoveryCandidate(
+                                song = song,
+                                source = CandidateSource.PLAYLIST_RADIO,
+                                seedLabel = seed.artist,
+                                sourceRank = idx,
+                            )
+                        }
                 }
-            }.awaitAll()
+            }
+            val twoHopAsync = async {
+                DiscoverySources.fetchTwoHopAndDeepCuts(
+                    seedArtistNames = playlistArtists,
+                    familiarArtistKeys = familiarKeys,
+                    mutedArtists = muted,
+                    random = random,
+                )
+            }
+            val deezerAsync = async {
+                DiscoverySources.fetchDeezerCrossPlatform(
+                    seedArtistNames = playlistArtists,
+                    familiarArtistKeys = familiarKeys,
+                    mutedArtists = muted,
+                    random = random,
+                )
+            }
+            radiosAsync.awaitAll().flatten() + twoHopAsync.await() + deezerAsync.await()
         }
+
         val playlistIds = playlistSongs.mapTo(HashSet()) { it.videoId }
         val playlistNames = playlistSongs.mapTo(HashSet()) { trackSignature(it) }
-        val fresh = blendBuckets(
-            buckets = stations,
-            excludeVideoIds = playlistIds + seenVideoIds,
-            excludeSignatures = playlistNames,
-            limit = DEFAULT_BATCH_SIZE,
-            maxPerArtist = DEFAULT_MAX_PER_ARTIST,
-        )
-        if (fresh.size >= 8) fresh
-        else blendBuckets(
-            buckets = stations,
+        rankWithFallback(
+            candidates = candidates,
+            mode = mode,
+            session = session,
+            targetPlaylistDna = targetPlaylistDna,
             excludeVideoIds = playlistIds,
             excludeSignatures = playlistNames,
+            seenVideoIds = seenVideoIds,
+            random = random,
+        )
+    }
+
+    private fun rankWithFallback(
+        candidates: List<DiscoveryCandidate>,
+        mode: DiscoveryMode,
+        session: SessionTasteState,
+        targetPlaylistDna: PlaylistDna?,
+        excludeVideoIds: Set<String> = emptySet(),
+        excludeSignatures: Set<String> = emptySet(),
+        seenVideoIds: Set<String> = emptySet(),
+        random: Random = Random.Default,
+    ): List<RankedRecommendation> {
+        val hour = LocalDateTime.now().hour
+        val fresh = TasteRanker.rank(
+            candidates = candidates,
+            engine = TasteBrain.engine,
+            session = session,
+            mode = mode,
+            targetPlaylistDna = targetPlaylistDna,
+            hookinessOf = { id -> BestParts.knownHighlight(id)?.hookiness ?: 0f },
+            genresOf = { artist -> ArtistFacts.genresFor(artist) },
+            analysisOf = { id -> TasteBrain.cachedAnalysis(id) },
+            excludeVideoIds = excludeVideoIds + seenVideoIds,
+            excludeSignatures = excludeSignatures,
+            hourOfDay = hour,
             limit = DEFAULT_BATCH_SIZE,
             maxPerArtist = DEFAULT_MAX_PER_ARTIST,
+            random = random,
+        )
+        if (fresh.size >= 10) return fresh
+        return TasteRanker.rank(
+            candidates = candidates,
+            engine = TasteBrain.engine,
+            session = session,
+            mode = mode,
+            targetPlaylistDna = targetPlaylistDna,
+            hookinessOf = { id -> BestParts.knownHighlight(id)?.hookiness ?: 0f },
+            genresOf = { artist -> ArtistFacts.genresFor(artist) },
+            analysisOf = { id -> TasteBrain.cachedAnalysis(id) },
+            excludeVideoIds = excludeVideoIds,
+            excludeSignatures = excludeSignatures,
+            hourOfDay = hour,
+            limit = DEFAULT_BATCH_SIZE,
+            maxPerArtist = DEFAULT_MAX_PER_ARTIST,
+            random = random,
         )
     }
 
