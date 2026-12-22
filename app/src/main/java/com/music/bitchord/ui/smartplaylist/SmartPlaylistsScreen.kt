@@ -33,10 +33,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,176 +98,191 @@ fun SmartPlaylistsRouteHost(
     val activeSongs = activeResult?.songs.orEmpty()
     val activeTitle = smartPlaylistTitle(selectedKind)
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + 24.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // 4 Smart Playlist cards
-        item(key = "smart_cards") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(SmartPlaylistKind.entries, key = { it.name }) { kind ->
-                    val count = results.firstOrNull { it.kind == kind }?.songs?.size ?: 0
-                    SmartPlaylistCard(
-                        kind = kind,
-                        count = count,
-                        selected = kind == selectedKind,
-                        onClick = { selectedKind = kind },
-                    )
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                top = contentPadding.calculateTopPadding() + 8.dp,
+                bottom = contentPadding.calculateBottomPadding() + 24.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // 4 Smart Playlist cards
+            item(key = "smart_cards") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(SmartPlaylistKind.entries, key = { it.name }) { kind ->
+                        val count = results.firstOrNull { it.kind == kind }?.songs?.size ?: 0
+                        SmartPlaylistCard(
+                            kind = kind,
+                            count = count,
+                            selected = kind == selectedKind,
+                            onClick = { selectedKind = kind },
+                        )
+                    }
                 }
             }
-        }
 
-        // Active playlist header & actions
-        item(key = "smart_header") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+            // Active playlist header & actions
+            item(key = "smart_header") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Text(
+                                text = smartPlaylistSubtitle(selectedKind),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(onClick = { refreshNonce++ }) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = stringResource(R.string.refresh),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            onClick = { onPlaySongs(activeSongs, 0, activeTitle) },
+                            enabled = activeSongs.isNotEmpty(),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.play), maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { onPlaySongs(activeSongs.shuffled(), 0, activeTitle) },
+                            enabled = activeSongs.isNotEmpty(),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.shuffle), maxLines = 1)
+                        }
+                        IconButton(
+                            enabled = activeSongs.isNotEmpty() && !saving,
+                            colors = IconButtonDefaults.iconButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                            ),
+                            onClick = {
+                                saving = true
+                                viewModel.createPlaylistWithVideoIds(
+                                    title = activeTitle,
+                                    privacy = PlaylistPrivacy.PRIVATE,
+                                    videoIds = activeSongs.map { it.videoId },
+                                    songs = activeSongs,
+                                ) { _, createdTitle, _ ->
+                                    saving = false
+                                    onShowNotice(context.getString(R.string.smart_playlist_saved, createdTitle))
+                                }
+                            },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BookmarkAdd,
+                                contentDescription = stringResource(R.string.smart_playlist_save_copy),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (loading) {
+                item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(30.dp))
+                    }
+                }
+            } else if (activeSongs.isEmpty()) {
+                item(key = "empty") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
-                            text = activeTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = smartPlaylistSubtitle(selectedKind),
-                            style = MaterialTheme.typography.bodySmall,
+                            text = stringResource(R.string.smart_playlist_empty),
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(onClick = { refreshNonce++ }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.refresh))
-                    }
                 }
-
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = { onPlaySongs(activeSongs, 0, activeTitle) },
-                        enabled = activeSongs.isNotEmpty(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.play), maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = { onPlaySongs(activeSongs.shuffled(), 0, activeTitle) },
-                        enabled = activeSongs.isNotEmpty(),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.shuffle), maxLines = 1)
-                    }
-                    IconButton(
-                        enabled = activeSongs.isNotEmpty() && !saving,
-                        onClick = {
-                            saving = true
-                            viewModel.createPlaylistWithVideoIds(
-                                title = activeTitle,
-                                privacy = PlaylistPrivacy.PRIVATE,
-                                videoIds = activeSongs.map { it.videoId },
-                                songs = activeSongs,
-                            ) { _, createdTitle, _ ->
-                                saving = false
-                                onShowNotice(context.getString(R.string.smart_playlist_saved, createdTitle))
-                            }
-                        },
+            } else {
+                itemsIndexed(activeSongs, key = { idx, s -> "${selectedKind.name}_${s.videoId}_$idx" }) { idx, song ->
+                    Row(
                         modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f))
+                            .clickable { onPlaySongs(activeSongs, idx, activeTitle) }
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.BookmarkAdd,
-                            contentDescription = stringResource(R.string.smart_playlist_save_copy),
+                        AsyncImage(
+                            model = song.thumbnailUrl?.artworkAt(ROW_ART_PX),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
                         )
-                    }
-                }
-            }
-        }
-
-        if (loading) {
-            item(key = "loading") {
-                Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(30.dp))
-                }
-            }
-        } else if (activeSongs.isEmpty()) {
-            item(key = "empty") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.smart_playlist_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        } else {
-            itemsIndexed(activeSongs, key = { idx, s -> "${selectedKind.name}_${s.videoId}_$idx" }) { idx, song ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f))
-                        .clickable { onPlaySongs(activeSongs, idx, activeTitle) }
-                        .padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AsyncImage(
-                        model = song.thumbnailUrl?.artworkAt(ROW_ART_PX),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = song.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = song.artist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    song.durationText?.takeIf { it.isNotBlank() }?.let { dur ->
-                        Text(
-                            text = dur,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(end = 6.dp),
-                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = song.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = song.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        song.durationText?.takeIf { it.isNotBlank() }?.let { dur ->
+                            Text(
+                                text = dur,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        }
                     }
                 }
             }
