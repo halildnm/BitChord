@@ -2,6 +2,7 @@ package com.music.bitchord.ui.clipdiscover
 
 import android.content.Context
 import com.music.bitchord.data.YtMusicRepository
+import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.SearchResult
@@ -64,13 +65,23 @@ internal class ClipDiscoverPrefs(context: Context) {
             prefs.edit().putString(KEY_DISCOVERY_MODE, value.name).apply()
         }
 
+    var clipDurationMs: Long
+        get() = prefs.getLong(KEY_CLIP_DURATION_MS, ClipWindowMath.DEFAULT_CLIP_DURATION_MS)
+            .takeIf { it in CLIP_DURATION_OPTIONS } ?: ClipWindowMath.DEFAULT_CLIP_DURATION_MS
+        set(value) {
+            prefs.edit().putLong(KEY_CLIP_DURATION_MS, value).apply()
+        }
+
     private companion object {
         const val PREFS_NAME = "clip_discover_prefs"
         const val KEY_TARGET_PLAYLIST_ID = "last_target_playlist_id"
         const val KEY_AUTO_ADVANCE = "auto_advance"
         const val KEY_DISCOVERY_MODE = "discovery_mode"
+        const val KEY_CLIP_DURATION_MS = "clip_duration_ms"
     }
 }
+
+internal val CLIP_DURATION_OPTIONS = listOf(15_000L, 20_000L, 30_000L)
 
 /** UI state owned by [ClipDiscoverController]. */
 data class ClipDiscoverUiState(
@@ -82,6 +93,7 @@ data class ClipDiscoverUiState(
     val searchState: UiState<List<RankedRecommendation>>? = null,
     val refreshing: Boolean = false,
     val autoAdvance: Boolean = false,
+    val clipDurationMs: Long = ClipWindowMath.DEFAULT_CLIP_DURATION_MS,
     val targetPlaylist: UserPlaylist? = null,
     val inTargetPlaylistIds: Set<String> = emptySet(),
     val addingVideoIds: Set<String> = emptySet(),
@@ -128,6 +140,9 @@ class ClipDiscoverController(
     private val prefetcher = HighlightPrefetcher(context, scope)
     val highlights: StateFlow<Map<String, HighlightInfo>> = prefetcher.highlights
 
+    private val lyricsCache = ClipLyricsCache(scope)
+    val lyrics: StateFlow<Map<String, List<LyricLine>>> = lyricsCache.lyrics
+
     private val session = SessionTasteState()
     private val seenVideoIds = LinkedHashSet<String>()
     private val tabCache = HashMap<String, List<RankedRecommendation>>()
@@ -141,6 +156,7 @@ class ClipDiscoverController(
     private var searchJob: Job? = null
     private var playlistSongsJob: Job? = null
     private var playResolveJob: Job? = null
+    private var primeNextJob: Job? = null
 
     private val initialTarget = initialPlaylistId?.let { id ->
         UserPlaylist(
@@ -160,6 +176,7 @@ class ClipDiscoverController(
             },
             discoveryMode = prefs.discoveryMode,
             autoAdvance = prefs.autoAdvance,
+            clipDurationMs = prefs.clipDurationMs,
             targetPlaylist = initialTarget,
             inTargetPlaylistIds = initialSeedSongs.mapTo(HashSet()) { it.videoId },
             hasPlaylistSeeds = initialSeedSongs.isNotEmpty(),
@@ -310,6 +327,26 @@ class ClipDiscoverController(
         val next = !_uiState.value.autoAdvance
         prefs.autoAdvance = next
         _uiState.update { it.copy(autoAdvance = next) }
+    }
+
+    /** Cycles clip preview window between 15s -> 20s -> 30s (U3). */
+    fun cycleClipDuration() {
+        val current = _uiState.value.clipDurationMs
+        val idx = CLIP_DURATION_OPTIONS.indexOf(current)
+        val next = CLIP_DURATION_OPTIONS[(idx + 1) % CLIP_DURATION_OPTIONS.size]
+        prefs.clipDurationMs = next
+        _uiState.update { it.copy(clipDurationMs = next) }
+    }
+
+    /** Called when Fullscreen Reels settles onto [song] at [index] (U1 + U3). */
+    fun onReelsPageSettled(index: Int, song: Song) {
+        if (playback.value.activeVideoId != song.videoId) {
+            startHighlightPreview(song)
+        } else {
+            primeUpcomingAfter(song.videoId)
+        }
+        val upcoming = _uiState.value.displayedSongs.drop(index + 1).take(4)
+        if (upcoming.isNotEmpty()) prefetcher.prefetch(upcoming)
     }
 
     fun refresh() {
@@ -481,15 +518,19 @@ class ClipDiscoverController(
 
     private fun startHighlightPreview(song: Song) {
         playResolveJob?.cancel()
+        val clipLen = _uiState.value.clipDurationMs
         val cached = prefetcher.known(song.videoId)
         if (cached != null) {
             val duration = cached.durationMs.takeIf { it > 0L } ?: song.durationMillis()
-            player.playClip(song, cached.start.startMs, duration)
+            player.playClip(song, cached.start.startMs, duration, clipLen)
+            lyricsCache.ensureLoaded(song, duration)
+            primeUpcomingAfter(song.videoId)
             return
         }
 
         playResolveJob = scope.launch {
             val knownDuration = song.durationMillis()
+            lyricsCache.ensureLoaded(song, knownDuration)
             val resolved = try {
                 prefetcher.resolveNow(song)
             } catch (e: CancellationException) {
@@ -499,7 +540,37 @@ class ClipDiscoverController(
             }
             val startMs = resolved?.start?.startMs ?: BestPart.fallbackMs(knownDuration)
             val durationMs = resolved?.durationMs?.takeIf { it > 0L } ?: knownDuration
-            player.playClip(song, startMs, durationMs)
+            player.playClip(song, startMs, durationMs, _uiState.value.clipDurationMs)
+            if (durationMs > 0L && knownDuration <= 0L) {
+                lyricsCache.ensureLoaded(song, durationMs)
+            }
+            primeUpcomingAfter(song.videoId)
+        }
+    }
+
+    /** Pre-buffers Song N+1 onto the idle ExoPlayer deck and warms URL for N+2 (U3). */
+    private fun primeUpcomingAfter(videoId: String) {
+        primeNextJob?.cancel()
+        val songs = _uiState.value.displayedSongs
+        val idx = songs.indexOfFirst { it.videoId == videoId }
+        if (idx < 0) return
+        val next1 = songs.getOrNull(idx + 1) ?: return
+        val next2 = songs.getOrNull(idx + 2)
+        val clipLen = _uiState.value.clipDurationMs
+
+        primeNextJob = scope.launch {
+            val resolved = try {
+                prefetcher.resolveNow(next1)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val dur = resolved?.durationMs?.takeIf { it > 0L } ?: next1.durationMillis()
+            val start = resolved?.start?.startMs ?: BestPart.fallbackMs(dur)
+            player.primeNext(next1, start, dur, clipLen)
+            lyricsCache.ensureLoaded(next1, dur)
+            next2?.let { player.warmStreamUrl(it.videoId) }
         }
     }
 
@@ -635,6 +706,7 @@ class ClipDiscoverController(
 
     fun stopPreview() {
         playResolveJob?.cancel()
+        primeNextJob?.cancel()
         player.stop()
     }
 
@@ -643,6 +715,7 @@ class ClipDiscoverController(
         searchJob?.cancel()
         playlistSongsJob?.cancel()
         playResolveJob?.cancel()
+        primeNextJob?.cancel()
         player.release()
     }
 

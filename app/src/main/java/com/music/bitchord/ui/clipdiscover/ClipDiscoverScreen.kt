@@ -61,8 +61,13 @@ import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.music.bitchord.data.lyrics.LyricLine
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -157,6 +162,7 @@ fun ClipDiscoverScreen(
     uiState: ClipDiscoverUiState,
     playback: PreviewPlaybackState,
     highlights: Map<String, HighlightInfo>,
+    lyricsMap: Map<String, List<LyricLine>>,
     playlists: List<UserPlaylist>,
     playlistsLoading: Boolean,
     signedIn: Boolean,
@@ -170,6 +176,8 @@ fun ClipDiscoverScreen(
     onSelectDiscoveryMode: (DiscoveryMode) -> Unit,
     onRefresh: () -> Unit,
     onToggleAutoAdvance: () -> Unit,
+    onCycleClipDuration: () -> Unit,
+    onReelsPageSettled: (Int, Song) -> Unit,
     onSelectTargetPlaylist: (UserPlaylist?) -> Unit,
     onTrackTap: (Song) -> Unit,
     onSeekFraction: (Float) -> Unit,
@@ -188,6 +196,9 @@ fun ClipDiscoverScreen(
     val haptics = rememberHaptics()
     val pullState = rememberPullToRefreshState()
     var showTargetSheet by remember { mutableStateOf(false) }
+    var showDnaSheet by remember { mutableStateOf(false) }
+    var reelsOpen by remember { mutableStateOf(false) }
+    var reelsInitialIndex by remember { mutableStateOf(0) }
 
     val activeSongs = uiState.displayedSongs
 
@@ -248,15 +259,34 @@ fun ClipDiscoverScreen(
                 )
             }
 
-            // Target playlist pill + Auto-Next & Refresh controls
+            // Target playlist pill + Reels / DNA / Clip Duration / Auto-Next / Refresh controls
             item(key = "clip_controls") {
                 TargetPlaylistAndControlsBar(
                     targetPlaylist = uiState.targetPlaylist,
                     signedIn = signedIn,
                     autoAdvance = uiState.autoAdvance,
+                    clipDurationMs = uiState.clipDurationMs,
+                    canOpenReels = uiState.displayedItems.isNotEmpty(),
                     onOpenTargetPicker = {
                         haptics.play(Haptic.Tap)
                         if (signedIn) showTargetSheet = true else onSignIn()
+                    },
+                    onOpenReels = {
+                        haptics.play(Haptic.Expand)
+                        val activeId = playback.activeVideoId
+                        val startIdx = activeId?.let { id ->
+                            uiState.displayedItems.indexOfFirst { it.song.videoId == id }
+                        }?.takeIf { it >= 0 } ?: 0
+                        reelsInitialIndex = startIdx
+                        reelsOpen = true
+                    },
+                    onOpenDna = {
+                        haptics.play(Haptic.Tap)
+                        showDnaSheet = true
+                    },
+                    onCycleClipDuration = {
+                        haptics.play(Haptic.Select)
+                        onCycleClipDuration()
                     },
                     onToggleAutoAdvance = {
                         haptics.play(if (uiState.autoAdvance) Haptic.ToggleOff else Haptic.ToggleOn)
@@ -354,6 +384,7 @@ fun ClipDiscoverScreen(
                             val isAdded = song.videoId in uiState.inTargetPlaylistIds
                             val isAdding = song.videoId in uiState.addingVideoIds
                             val highlight = highlights[song.videoId]
+                            val songLyrics = lyricsMap[song.videoId]
                             val isLiked = likeOverrides[song.videoId] == LikeStatus.LIKE
 
                             ClipTrackRow(
@@ -362,6 +393,7 @@ fun ClipDiscoverScreen(
                                 isActive = isActive,
                                 playback = if (isActive) playback else null,
                                 highlight = highlight,
+                                lyrics = if (isActive) songLyrics else null,
                                 isAdded = isAdded,
                                 isAdding = isAdding,
                                 isLiked = isLiked,
@@ -469,6 +501,61 @@ fun ClipDiscoverScreen(
             onDismiss = { showTargetSheet = false },
         )
     }
+
+    if (showDnaSheet) {
+        MusicDnaSheet(
+            onDismiss = { showDnaSheet = false },
+        )
+    }
+
+    if (reelsOpen) {
+        Dialog(
+            onDismissRequest = { reelsOpen = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
+        ) {
+            ClipReelsOverlay(
+                items = uiState.displayedItems,
+                initialIndex = reelsInitialIndex,
+                playback = playback,
+                highlights = highlights,
+                lyricsMap = lyricsMap,
+                targetPlaylist = uiState.targetPlaylist,
+                inTargetPlaylistIds = uiState.inTargetPlaylistIds,
+                addingVideoIds = uiState.addingVideoIds,
+                likeOverrides = likeOverrides,
+                autoAdvance = uiState.autoAdvance,
+                clipDurationMs = uiState.clipDurationMs,
+                signedIn = signedIn,
+                onClose = { reelsOpen = false },
+                onPageSettled = onReelsPageSettled,
+                onTogglePlayPause = onTrackTap,
+                onSeekFraction = onSeekFraction,
+                onQuickAdd = onQuickAdd,
+                onQuickAddSuggested = onQuickAddSuggestedPlaylist,
+                onOpenMultiPicker = { song ->
+                    reelsOpen = false
+                    onOpenMultiPlaylistPicker(song)
+                },
+                onDismissSong = onDismissSong,
+                onPlayFullSong = { song ->
+                    reelsOpen = false
+                    onPlayFullSong(song)
+                },
+                onToggleLike = onToggleLike,
+                onOpenTargetPicker = {
+                    if (signedIn) showTargetSheet = true else {
+                        reelsOpen = false
+                        onSignIn()
+                    }
+                },
+                onToggleAutoAdvance = onToggleAutoAdvance,
+                onCycleClipDuration = onCycleClipDuration,
+            )
+        }
+    }
 }
 
 /** A7: Compact 3-mode Exploration <-> Precision dial. */
@@ -559,130 +646,231 @@ private fun DiscoveryModeChip(
     }
 }
 
-/** Sticky bar showing the pinned target playlist pill plus Auto-Next and Refresh toggles. */
+/** Sticky bar showing the pinned target playlist pill plus Reels, DNA, Clip Duration, Auto-Next, and Refresh toggles. */
 @Composable
 private fun TargetPlaylistAndControlsBar(
     targetPlaylist: UserPlaylist?,
     signedIn: Boolean,
     autoAdvance: Boolean,
+    clipDurationMs: Long,
+    canOpenReels: Boolean,
     onOpenTargetPicker: () -> Unit,
+    onOpenReels: () -> Unit,
+    onOpenDna: () -> Unit,
+    onCycleClipDuration: () -> Unit,
     onToggleAutoAdvance: () -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val pillShape = RoundedCornerShape(percent = 50)
-    Row(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Target playlist selector pill
         Row(
-            modifier = Modifier
-                .weight(1f)
-                .height(38.dp)
-                .clip(pillShape)
-                .background(
-                    if (targetPlaylist != null) MaterialTheme.colorScheme.surfaceVariant
-                    else AccentRed.copy(alpha = 0.14f),
-                )
-                .border(
-                    width = 0.5.dp,
-                    color = if (targetPlaylist != null) MaterialTheme.colorScheme.outline else AccentRed.copy(alpha = 0.45f),
-                    shape = pillShape,
-                )
-                .clickable(onClick = onOpenTargetPicker)
-                .padding(start = 10.dp, end = 10.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (targetPlaylist?.thumbnailUrl != null) {
-                AsyncImage(
-                    model = targetPlaylist.thumbnailUrl.artworkAt(ROW_ART_PX),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(RoundedCornerShape(5.dp)),
+            // Target playlist selector pill
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .clip(pillShape)
+                    .background(
+                        if (targetPlaylist != null) MaterialTheme.colorScheme.surfaceVariant
+                        else AccentRed.copy(alpha = 0.14f),
+                    )
+                    .border(
+                        width = 0.5.dp,
+                        color = if (targetPlaylist != null) MaterialTheme.colorScheme.outline else AccentRed.copy(alpha = 0.45f),
+                        shape = pillShape,
+                    )
+                    .clickable(onClick = onOpenTargetPicker)
+                    .padding(start = 10.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (targetPlaylist?.thumbnailUrl != null) {
+                    AsyncImage(
+                        model = targetPlaylist.thumbnailUrl.artworkAt(ROW_ART_PX),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(5.dp)),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.QueueMusic,
+                        contentDescription = null,
+                        tint = if (targetPlaylist != null) MaterialTheme.colorScheme.onSurface else AccentRed,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Text(
+                    text = when {
+                        targetPlaylist != null -> stringResource(R.string.clip_discover_target_selected, targetPlaylist.title)
+                        signedIn -> stringResource(R.string.clip_discover_choose_target)
+                        else -> stringResource(R.string.clip_discover_signin_to_add)
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (targetPlaylist != null) MaterialTheme.colorScheme.onSurface else AccentRed,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-            } else {
                 Icon(
-                    imageVector = Icons.Rounded.QueueMusic,
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = if (targetPlaylist != null) MaterialTheme.colorScheme.onSurface else AccentRed,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
                 )
             }
-            Text(
-                text = when {
-                    targetPlaylist != null -> stringResource(R.string.clip_discover_target_selected, targetPlaylist.title)
-                    signedIn -> stringResource(R.string.clip_discover_choose_target)
-                    else -> stringResource(R.string.clip_discover_signin_to_add)
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = if (targetPlaylist != null) MaterialTheme.colorScheme.onSurface else AccentRed,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
+
+            // Refresh button
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(0.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                    .clickable(onClick = onRefresh),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = stringResource(R.string.clip_discover_refresh),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
 
-        // Auto-Advance toggle pill
-        val autoBg by animateColorAsState(
-            targetValue = if (autoAdvance) AccentRed else MaterialTheme.colorScheme.surfaceVariant,
-            label = "autoAdvanceBg",
-        )
-        val autoFg by animateColorAsState(
-            targetValue = if (autoAdvance) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-            label = "autoAdvanceFg",
-        )
+        // Quick Tools Row: Reels Fullscreen (U1) · Music DNA (D1) · 15s/20s/30s (U3) · Auto-Next
         Row(
-            modifier = Modifier
-                .height(38.dp)
-                .clip(pillShape)
-                .background(autoBg)
-                .border(0.5.dp, if (autoAdvance) AccentRed else MaterialTheme.colorScheme.outline, pillShape)
-                .clickable(onClick = onToggleAutoAdvance)
-                .padding(horizontal = 10.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.SkipNext,
-                contentDescription = stringResource(R.string.clip_discover_auto_next),
-                tint = autoFg,
-                modifier = Modifier.size(17.dp),
-            )
-            Text(
-                text = stringResource(R.string.clip_discover_auto_short),
-                style = MaterialTheme.typography.labelMedium,
-                color = autoFg,
-                maxLines = 1,
-            )
-        }
+            // U1: Fullscreen Reels Mode launch button
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .clip(pillShape)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                AccentRed.copy(alpha = if (canOpenReels) 0.90f else 0.35f),
+                                Color(0xFF8E54E9).copy(alpha = if (canOpenReels) 0.90f else 0.35f),
+                            ),
+                        ),
+                    )
+                    .clickable(enabled = canOpenReels, onClick = onOpenReels)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ViewCarousel,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = stringResource(R.string.clip_discover_reels_button),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.W700),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
 
-        // Refresh button
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(0.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
-                .clickable(onClick = onRefresh),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Refresh,
-                contentDescription = stringResource(R.string.clip_discover_refresh),
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(18.dp),
+            // D1: My Music DNA button
+            Row(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(pillShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(0.5.dp, MaterialTheme.colorScheme.outline, pillShape)
+                    .clickable(onClick = onOpenDna)
+                    .padding(horizontal = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = AccentRed,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = stringResource(R.string.clip_discover_dna_short),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
+            // U3: Clip Length toggle (15s / 20s / 30s)
+            Row(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(pillShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(0.5.dp, MaterialTheme.colorScheme.outline, pillShape)
+                    .clickable(onClick = onCycleClipDuration)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Timer,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = "${clipDurationMs / 1000L}s",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
+            // Auto-Advance toggle pill
+            val autoBg by animateColorAsState(
+                targetValue = if (autoAdvance) AccentRed else MaterialTheme.colorScheme.surfaceVariant,
+                label = "autoAdvanceBg",
             )
+            val autoFg by animateColorAsState(
+                targetValue = if (autoAdvance) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                label = "autoAdvanceFg",
+            )
+            Row(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(pillShape)
+                    .background(autoBg)
+                    .border(0.5.dp, if (autoAdvance) AccentRed else MaterialTheme.colorScheme.outline, pillShape)
+                    .clickable(onClick = onToggleAutoAdvance)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = stringResource(R.string.clip_discover_auto_next),
+                    tint = autoFg,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = stringResource(R.string.clip_discover_auto_short),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = autoFg,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -735,6 +923,7 @@ private fun ClipTrackRow(
     isActive: Boolean,
     playback: PreviewPlaybackState?,
     highlight: HighlightInfo?,
+    lyrics: List<LyricLine>?,
     isAdded: Boolean,
     isAdding: Boolean,
     isLiked: Boolean,
@@ -861,7 +1050,7 @@ private fun ClipTrackRow(
                     overflow = TextOverflow.Ellipsis,
                 )
 
-                val reasonText = if (!isSearching) reasonLabel(recommendation.reason) else null
+                val reasonText = if (!isSearching) clipReasonLabel(recommendation.reason) else null
                 val highlightText = if (highlight != null && highlight.start.source != BestPartStart.Source.FALLBACK) {
                     stringResource(
                         if (highlight.start.source == BestPartStart.Source.HEATMAP) {
@@ -1048,6 +1237,7 @@ private fun ClipTrackRow(
                     ?: song.durationMillis()
                 ExpandableHeatmapScrubber(
                     heatmap = highlight?.heatmap,
+                    lyrics = lyrics,
                     clipStartMs = playback.clipStartMs,
                     clipDurationMs = playback.clipDurationMs,
                     elapsedMs = playback.elapsedMs,
@@ -1067,7 +1257,7 @@ private fun ClipTrackRow(
 }
 
 @Composable
-private fun reasonLabel(reason: RecommendationReason): String = when (reason) {
+internal fun clipReasonLabel(reason: RecommendationReason): String = when (reason) {
     is RecommendationReason.PlaylistFit -> stringResource(
         R.string.clip_discover_reason_playlist_fit,
         reason.playlistTitle,
@@ -1143,10 +1333,11 @@ private fun CircularClipProgressRing(
     }
 }
 
-/** Interactive mini YouTube Most Replayed sparkline curve with draggable 20s highlight window. */
+/** Interactive mini YouTube Most Replayed sparkline curve with live 2-line synced lyrics (U2). */
 @Composable
 private fun ExpandableHeatmapScrubber(
     heatmap: Heatmap?,
+    lyrics: List<LyricLine>?,
     clipStartMs: Long,
     clipDurationMs: Long,
     elapsedMs: Long,
@@ -1160,17 +1351,10 @@ private fun ExpandableHeatmapScrubber(
     onQuickAddSuggested: (PlaylistMatch) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val bars = remember(heatmap) { resampleHeatmap(heatmap, BAR_COUNT) }
-    val light = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-    val inactiveBarColor = if (light) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.20f)
-    val windowBarColor = AccentRed.copy(alpha = 0.45f)
-    val playedBarColor = AccentRed
-    val cursorColor = if (light) Color.Black else Color.White
-
-    val safeDuration = trackDurationMs.coerceAtLeast(clipStartMs + clipDurationMs).coerceAtLeast(1L)
-    val windowStartFrac = (clipStartMs.toFloat() / safeDuration).coerceIn(0f, 1f)
-    val windowEndFrac = ((clipStartMs + clipDurationMs).toFloat() / safeDuration).coerceIn(windowStartFrac, 1f)
-    val playheadFrac = ((clipStartMs + elapsedMs).toFloat() / safeDuration).coerceIn(windowStartFrac, windowEndFrac)
+    val positionMs = clipStartMs + elapsedMs
+    val lyricSnippet = remember(lyrics, positionMs / 150L) {
+        lyrics?.let { ClipLyricMatcher.snippetAt(it, positionMs) }
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (error != null) {
@@ -1182,66 +1366,49 @@ private fun ExpandableHeatmapScrubber(
             )
         }
 
-        // Interactive waveform / heatmap bar
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(
-                    if (light) Color.Black.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.05f),
-                )
-                .pointerInput(trackDurationMs) {
-                    detectTapGestures { offset ->
-                        val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        onSeekFraction(frac)
-                    }
-                }
-                .pointerInput(trackDurationMs) {
-                    detectHorizontalDragGestures { change, _ ->
-                        change.consume()
-                        val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        onSeekFraction(frac)
-                    }
-                }
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val count = bars.size
-                val gap = 2.dp.toPx()
-                val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(1.5.dp.toPx())
-                val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
-
-                for (i in 0 until count) {
-                    val frac = i.toFloat() / (count - 1).coerceAtLeast(1)
-                    val amplitude = bars[i].coerceIn(0.18f, 1f)
-                    val h = size.height * amplitude
-                    val x = i * (barWidth + gap)
-                    val y = size.height - h
-                    val color = when {
-                        frac in windowStartFrac..playheadFrac -> playedBarColor
-                        frac in windowStartFrac..windowEndFrac -> windowBarColor
-                        else -> inactiveBarColor
-                    }
-                    drawRoundRect(
-                        color = color,
-                        topLeft = Offset(x, y),
-                        size = Size(barWidth, h),
-                        cornerRadius = corner,
+        // U2: Live 2-line synced lyrics snippet above the heatmap bar
+        if (lyricSnippet != null) {
+            AnimatedContent(
+                targetState = lyricSnippet,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                label = "rowSyncedLyrics",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) { active ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = active.currentLine,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.W600),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    if (!active.nextLine.isNullOrBlank()) {
+                        Text(
+                            text = active.nextLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-
-                // Vertical playhead needle
-                val cursorX = (playheadFrac * size.width).coerceIn(0f, size.width)
-                drawLine(
-                    color = cursorColor,
-                    start = Offset(cursorX, 0f),
-                    end = Offset(cursorX, size.height),
-                    strokeWidth = 2.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
             }
         }
+
+        ClipHeatmapBar(
+            heatmap = heatmap,
+            clipStartMs = clipStartMs,
+            clipDurationMs = clipDurationMs,
+            elapsedMs = elapsedMs,
+            trackDurationMs = trackDurationMs,
+            darkSurface = false,
+            onSeekFraction = onSeekFraction,
+        )
 
         Spacer(Modifier.height(6.dp))
 
@@ -1340,6 +1507,98 @@ private fun ExpandableHeatmapScrubber(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+/** Shared interactive Most-Replayed heatmap scrubber bar used in both List and Reels modes. */
+@Composable
+internal fun ClipHeatmapBar(
+    heatmap: Heatmap?,
+    clipStartMs: Long,
+    clipDurationMs: Long,
+    elapsedMs: Long,
+    trackDurationMs: Long,
+    darkSurface: Boolean,
+    onSeekFraction: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bars = remember(heatmap) { resampleHeatmap(heatmap, BAR_COUNT) }
+    val light = !darkSurface && MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val inactiveBarColor = when {
+        darkSurface -> Color.White.copy(alpha = 0.24f)
+        light -> Color.Black.copy(alpha = 0.16f)
+        else -> Color.White.copy(alpha = 0.20f)
+    }
+    val windowBarColor = AccentRed.copy(alpha = 0.48f)
+    val playedBarColor = AccentRed
+    val cursorColor = if (light) Color.Black else Color.White
+
+    val safeDuration = trackDurationMs.coerceAtLeast(clipStartMs + clipDurationMs).coerceAtLeast(1L)
+    val windowStartFrac = (clipStartMs.toFloat() / safeDuration).coerceIn(0f, 1f)
+    val windowEndFrac = ((clipStartMs + clipDurationMs).toFloat() / safeDuration).coerceIn(windowStartFrac, 1f)
+    val playheadFrac = ((clipStartMs + elapsedMs).toFloat() / safeDuration).coerceIn(windowStartFrac, windowEndFrac)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                when {
+                    darkSurface -> Color.White.copy(alpha = 0.10f)
+                    light -> Color.Black.copy(alpha = 0.04f)
+                    else -> Color.White.copy(alpha = 0.05f)
+                },
+            )
+            .pointerInput(trackDurationMs) {
+                detectTapGestures { offset ->
+                    val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    onSeekFraction(frac)
+                }
+            }
+            .pointerInput(trackDurationMs) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    onSeekFraction(frac)
+                }
+            }
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val count = bars.size
+            val gap = 2.dp.toPx()
+            val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(1.5.dp.toPx())
+            val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+
+            for (i in 0 until count) {
+                val frac = i.toFloat() / (count - 1).coerceAtLeast(1)
+                val amplitude = bars[i].coerceIn(0.18f, 1f)
+                val h = size.height * amplitude
+                val x = i * (barWidth + gap)
+                val y = size.height - h
+                val color = when {
+                    frac in windowStartFrac..playheadFrac -> playedBarColor
+                    frac in windowStartFrac..windowEndFrac -> windowBarColor
+                    else -> inactiveBarColor
+                }
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(x, y),
+                    size = Size(barWidth, h),
+                    cornerRadius = corner,
+                )
+            }
+
+            val cursorX = (playheadFrac * size.width).coerceIn(0f, size.width)
+            drawLine(
+                color = cursorColor,
+                start = Offset(cursorX, 0f),
+                end = Offset(cursorX, size.height),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
         }
     }
 }

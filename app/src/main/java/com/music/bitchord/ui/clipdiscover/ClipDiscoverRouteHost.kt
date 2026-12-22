@@ -99,11 +99,13 @@ fun ClipDiscoverRouteHost(
     val uiState by controller.uiState.collectAsStateWithLifecycle()
     val playback by controller.playback.collectAsStateWithLifecycle()
     val highlights by controller.highlights.collectAsStateWithLifecycle()
+    val lyricsMap by controller.lyrics.collectAsStateWithLifecycle()
 
     ClipDiscoverScreen(
         uiState = uiState,
         playback = playback,
         highlights = highlights,
+        lyricsMap = lyricsMap,
         playlists = playlists,
         playlistsLoading = playlistsLoading,
         signedIn = signedIn,
@@ -117,6 +119,8 @@ fun ClipDiscoverRouteHost(
         onSelectDiscoveryMode = controller::selectDiscoveryMode,
         onRefresh = controller::refresh,
         onToggleAutoAdvance = controller::toggleAutoAdvance,
+        onCycleClipDuration = controller::cycleClipDuration,
+        onReelsPageSettled = controller::onReelsPageSettled,
         onSelectTargetPlaylist = { controller.selectTargetPlaylist(it) },
         onTrackTap = controller::onTrackTap,
         onSeekFraction = controller::seekWindowFraction,

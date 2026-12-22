@@ -74,6 +74,8 @@ class ClipPreviewPlayer(
 ) {
     private class Deck(val player: ExoPlayer) {
         var videoId: String? = null
+        var primedStartMs: Long = -1L
+        var isPrimed: Boolean = false
         var fade: Job? = null
         var listener: Player.Listener? = null
     }
@@ -81,6 +83,7 @@ class ClipPreviewPlayer(
     private val decks = Array(2) { Deck(newPlayer()) }
     private var live = 0
     private var loadJob: Job? = null
+    private var primeJob: Job? = null
     private var tickerJob: Job? = null
     private var released = false
     private var activeDwellVideoId: String? = null
@@ -103,8 +106,62 @@ class ClipPreviewPlayer(
     }
 
     /**
+     * Pre-buffers [song] at [startMs] on the idle ExoPlayer deck (U3) so
+     * swiping/tapping to it starts instantaneously with near-zero latency.
+     */
+    fun primeNext(
+        song: Song,
+        startMs: Long,
+        trackDurationMs: Long,
+        clipDurationMs: Long = ClipWindowMath.DEFAULT_CLIP_DURATION_MS,
+    ) {
+        if (released) return
+        val liveDeck = decks[live]
+        if (liveDeck.videoId == song.videoId) return
+        val idleIndex = 1 - live
+        val idleDeck = decks[idleIndex]
+        val window = ClipWindowMath.clampWindow(startMs, trackDurationMs, clipDurationMs)
+        if (idleDeck.isPrimed && idleDeck.videoId == song.videoId && idleDeck.primedStartMs == window.startMs) {
+            return
+        }
+
+        primeJob?.cancel()
+        primeJob = scope.launch(Dispatchers.Main.immediate) {
+            // Wait for any crossfade-out on the idle deck to finish before loading over it.
+            idleDeck.fade?.join()
+            if (released || !isActive || decks[live] === idleDeck) return@launch
+            try {
+                val source = resolveMediaSource(song) ?: return@launch
+                if (released || !isActive || decks[live] === idleDeck) return@launch
+                detachListener(idleDeck)
+                idleDeck.videoId = song.videoId
+                idleDeck.primedStartMs = window.startMs
+                idleDeck.isPrimed = true
+                idleDeck.player.volume = 0f
+                idleDeck.player.setMediaSource(source, window.startMs)
+                idleDeck.player.playWhenReady = false
+                idleDeck.player.prepare()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                idleDeck.isPrimed = false
+                idleDeck.primedStartMs = -1L
+            }
+        }
+    }
+
+    /** Warms StreamResolver's in-memory URL cache for an upcoming song beyond the idle deck (U3). */
+    fun warmStreamUrl(videoId: String) {
+        if (released || !BestParts.isYouTubeId(videoId)) return
+        scope.launch(Dispatchers.IO) {
+            runCatching { StreamResolver.resolve(videoId) }
+        }
+    }
+
+    /**
      * Starts playing a [clipDurationMs] highlight window of [song] beginning at
-     * [startMs], crossfading out any previously playing preview.
+     * [startMs], crossfading out any previously playing preview. Uses the
+     * pre-buffered idle deck immediately when already primed for [song].
      */
     fun playClip(
         song: Song,
@@ -119,11 +176,21 @@ class ClipPreviewPlayer(
         longDwellNotified = false
         val window = ClipWindowMath.clampWindow(startMs, trackDurationMs, clipDurationMs)
         loadJob?.cancel()
+        primeJob?.cancel()
         tickerJob?.cancel()
+
+        val previous = decks[live]
+        val nextIndex = 1 - live
+        val next = decks[nextIndex]
+        val hitPrimed = next.isPrimed &&
+            next.videoId == song.videoId &&
+            kotlin.math.abs(next.primedStartMs - window.startMs) <= 1_500L &&
+            next.player.playbackState != Player.STATE_IDLE &&
+            next.player.playbackState != Player.STATE_ENDED
 
         _state.value = PreviewPlaybackState(
             activeVideoId = song.videoId,
-            isLoading = true,
+            isLoading = !hitPrimed || next.player.playbackState == Player.STATE_BUFFERING,
             isPlaying = false,
             clipStartMs = window.startMs,
             clipDurationMs = window.durationMs,
@@ -133,25 +200,16 @@ class ClipPreviewPlayer(
         )
 
         onWillStartAudio()
-        val previous = decks[live]
         fadeOutAndStop(previous, CROSSFADE_OUT_MS)
-
-        val nextIndex = 1 - live
-        val next = decks[nextIndex]
         live = nextIndex
 
         loadJob = scope.launch(Dispatchers.Main.immediate) {
             try {
-                val source = resolveMediaSource(song)
-                if (released || !isActive) return@launch
-                if (source == null) {
-                    _state.update { it.copy(isLoading = false, isPlaying = false, error = "Stream unavailable") }
-                    return@launch
-                }
-
                 detachListener(next)
                 next.fade?.cancel()
                 next.videoId = song.videoId
+                next.isPrimed = false
+                next.primedStartMs = -1L
 
                 val listener = object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -178,7 +236,7 @@ class ClipPreviewPlayer(
                                 }
                                 if (next.player.playWhenReady) {
                                     _state.update { it.copy(isLoading = false, isPlaying = true, error = null) }
-                                    fadeVolume(next, 1f, FADE_IN_MS)
+                                    fadeVolume(next, 1f, if (hitPrimed) PRIMED_FADE_IN_MS else FADE_IN_MS)
                                     startTicker(next, song.videoId)
                                 }
                             }
@@ -213,6 +271,33 @@ class ClipPreviewPlayer(
                 }
                 next.listener = listener
                 next.player.addListener(listener)
+
+                if (hitPrimed) {
+                    next.player.volume = 0f
+                    next.player.playWhenReady = true
+                    next.player.play()
+                    if (next.player.playbackState == Player.STATE_READY) {
+                        val realDuration = next.player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                        _state.update {
+                            it.copy(
+                                isLoading = false,
+                                isPlaying = true,
+                                trackDurationMs = realDuration ?: it.trackDurationMs,
+                                error = null,
+                            )
+                        }
+                        fadeVolume(next, 1f, PRIMED_FADE_IN_MS)
+                        startTicker(next, song.videoId)
+                    }
+                    return@launch
+                }
+
+                val source = resolveMediaSource(song)
+                if (released || !isActive) return@launch
+                if (source == null) {
+                    _state.update { it.copy(isLoading = false, isPlaying = false, error = "Stream unavailable") }
+                    return@launch
+                }
                 next.player.volume = 0f
                 next.player.setMediaSource(source, window.startMs)
                 next.player.playWhenReady = true
@@ -289,6 +374,7 @@ class ClipPreviewPlayer(
         if (released) return
         settleActiveDwell()
         loadJob?.cancel()
+        primeJob?.cancel()
         tickerJob?.cancel()
         decks.forEach { fadeOutAndStop(it, STOP_FADE_MS) }
         _state.value = PreviewPlaybackState()
@@ -300,6 +386,7 @@ class ClipPreviewPlayer(
         settleActiveDwell()
         released = true
         loadJob?.cancel()
+        primeJob?.cancel()
         tickerJob?.cancel()
         val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         decks.forEach { deck ->
@@ -406,6 +493,8 @@ class ClipPreviewPlayer(
 
     private fun fadeOutAndStop(deck: Deck, millis: Long) {
         detachListener(deck)
+        deck.isPrimed = false
+        deck.primedStartMs = -1L
         if (deck.videoId == null && !deck.player.isPlaying) return
         deck.videoId = null
         deck.fade?.cancel()
@@ -441,6 +530,7 @@ class ClipPreviewPlayer(
     private companion object {
         const val TAG = "BitChordClipPreview"
         const val FADE_IN_MS = 300L
+        const val PRIMED_FADE_IN_MS = 180L
         const val RESUME_FADE_MS = 180L
         const val CROSSFADE_OUT_MS = 260L
         const val STOP_FADE_MS = 220L

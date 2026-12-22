@@ -221,6 +221,10 @@ class TasteBrainEngine(initial: TasteProfileSnapshot = TasteProfileSnapshot()) {
         mutedArtists.remove(normalizePrimaryArtist(artistName))
     }
 
+    fun clearAll() = synchronized(lock) {
+        restore(TasteProfileSnapshot())
+    }
+
     fun snapshot(): TasteProfileSnapshot = synchronized(lock) {
         TasteProfileSnapshot(
             version = TasteProfileSnapshot.SCHEMA_VERSION,
@@ -428,6 +432,18 @@ object TasteBrain {
             analysisMisses.add(videoId)
         }
         return loaded
+    }
+
+    fun unmuteArtist(artistName: String) {
+        engine.unmuteArtist(artistName)
+        _revision.value++
+        scheduleSave()
+    }
+
+    fun resetProfile() {
+        engine.clearAll()
+        _revision.value++
+        scheduleSave()
     }
 
     private fun scheduleSave() {
