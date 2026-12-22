@@ -78,6 +78,16 @@ object SleepTimer {
     /** Duration of the volume fade-out before playback stops (30 seconds). */
     const val FADE_OUT_DURATION_MS = 30_000L
 
+    /** Gentle tail fade-out when finishing the active track after a timed sleep deadline (D4). */
+    const val FINISH_TRACK_FADE_MS = 12_000L
+
+    /** Cap finish-track wait at 10 minutes so long podcasts still stop on schedule. */
+    const val MAX_FINISH_TRACK_WAIT_MS = 10L * 60_000L
+
+    /** Whether Smart Sleep Mode should let the current song finish naturally instead of cutting mid-track. */
+    fun shouldFinishCurrentTrack(finishTrackEnabled: Boolean, trackRemainingMs: Long): Boolean =
+        finishTrackEnabled && trackRemainingMs in 1_500L..MAX_FINISH_TRACK_WAIT_MS
+
     /**
      * Volume multiplier (0.0f..1.0f) for [remainingMs] milliseconds before deadline.
      * When fade is active and under [fadeDurationMs], volume decreases linearly to 0.

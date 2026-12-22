@@ -172,6 +172,11 @@ fun SongActionsMenu(
      */
     audioVersionMissing: Boolean = false,
     onShare: (() -> Unit)? = null,
+    /** Exports a 15-second vertical highlight video with synced lyrics (D2). */
+    onShareHighlightVideo: (() -> Unit)? = null,
+    /** Opens favorite drop timestamp bookmarks & memory notes for this song (D3). */
+    onOpenBookmarks: (() -> Unit)? = null,
+    bookmarkCount: Int = 0,
     /**
      * Copies what the app logged while starting this track. Null everywhere
      * except the player, where "this track" means something.
@@ -399,8 +404,25 @@ fun SongActionsMenu(
 
         // The player's own: about the track playing right now rather than
         // about the song as a thing in a library.
-        if (showSleepTimer || onLyricsOffset != null || onAutomixOverview != null || onCopyLog != null) {
+        if (showSleepTimer || onOpenBookmarks != null || onShareHighlightVideo != null || onLyricsOffset != null || onAutomixOverview != null || onCopyLog != null) {
             if (startsGroup()) IosMenuSeparator()
+            onOpenBookmarks?.let {
+                ActionRow(
+                    icon = SfIcons.Star,
+                    label = stringResource(R.string.track_bookmarks_action),
+                    value = bookmarkCount.takeIf { c -> c > 0 }?.toString(),
+                    accent = palette.accent,
+                    onClick = it,
+                )
+            }
+            onShareHighlightVideo?.let {
+                ActionRow(
+                    icon = SfIcons.Video,
+                    label = stringResource(R.string.share_highlight_video),
+                    accent = palette.accent,
+                    onClick = it,
+                )
+            }
             if (showSleepTimer) {
                 ActionRow(
                     icon = SfIcons.SleepTimer,
@@ -685,6 +707,13 @@ private fun SleepTimerPicker(palette: ArtworkPalette, onBack: () -> Unit) {
 
         HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
         val fadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
+        val finishTrack by AppSettings.sleepTimerFinishTrack.collectAsStateWithLifecycle()
+        IosMenuRow(
+            label = stringResource(R.string.sleep_timer_finish_track),
+            icon = if (finishTrack) SfIcons.Check else null,
+            onClick = { AppSettings.setSleepTimerFinishTrack(!finishTrack) },
+            iconTint = palette.accent,
+        )
         IosMenuRow(
             label = stringResource(R.string.sleep_timer_fade_out),
             icon = if (fadeOut) SfIcons.Check else null,

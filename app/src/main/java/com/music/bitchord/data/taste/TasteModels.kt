@@ -201,6 +201,21 @@ data class PlaylistMatch(
     val matchPercent: Int,
 )
 
+/** Per-track behavioral stats persisted inside [TasteProfileSnapshot] for Dynamic Smart Playlists (P2). */
+@Serializable
+data class TrackTasteRecord(
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val thumbnailUrl: String? = null,
+    val duration: String? = null,
+    val completions: Int = 0,
+    val quickSkips: Int = 0,
+    val positives: Int = 0,
+    val slotHits: Map<TimeSlot, Int> = emptyMap(),
+    val lastInteractedMs: Long = 0L,
+)
+
 /** Full persisted on-device taste state. */
 @Serializable
 data class TasteProfileSnapshot(
@@ -214,6 +229,7 @@ data class TasteProfileSnapshot(
     val banditArms: Map<CandidateSource, BanditArm> = emptyMap(),
     val acousticTaste: AcousticProfile? = null,
     val playlistDnas: Map<String, PlaylistDna> = emptyMap(),
+    val trackRecords: Map<String, TrackTasteRecord> = emptyMap(),
 ) {
     companion object {
         const val SCHEMA_VERSION = 1

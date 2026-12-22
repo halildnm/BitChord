@@ -52,6 +52,7 @@ class TasteBrainEngine(initial: TasteProfileSnapshot = TasteProfileSnapshot()) {
     }
     private var acousticTaste: AcousticProfile? = initial.acousticTaste
     private val playlistDnas = LinkedHashMap<String, PlaylistDna>(initial.playlistDnas)
+    private val trackRecords = LinkedHashMap<String, TrackTasteRecord>(initial.trackRecords)
 
     /** Records an implicit or explicit user interaction on [song]. */
     fun recordSignal(
@@ -102,6 +103,31 @@ class TasteBrainEngine(initial: TasteProfileSnapshot = TasteProfileSnapshot()) {
             PlaylistDnaBuilder.extractAcoustic(analysis)?.let { sample ->
                 acousticTaste = updateAcousticEma(acousticTaste, sample, alpha = if (delta >= 7.0) 0.18 else 0.08)
             }
+        }
+
+        if (song.videoId.isNotBlank() && !song.isPodcast) {
+            val prev = trackRecords[song.videoId]
+            val nextSlots = (prev?.slotHits ?: emptyMap()).toMutableMap()
+            if (delta > 0.0) {
+                nextSlots[slot] = (nextSlots[slot] ?: 0) + 1
+            }
+            val isCompletion = signal == TasteSignal.MAIN_COMPLETED ||
+                signal == TasteSignal.ADD_TO_PLAYLIST ||
+                signal == TasteSignal.PLAY_FULL_FROM_PREVIEW
+            val isQuickSkip = signal == TasteSignal.MAIN_QUICK_SKIP ||
+                signal == TasteSignal.PREVIEW_QUICK_SKIP
+            trackRecords[song.videoId] = TrackTasteRecord(
+                videoId = song.videoId,
+                title = song.title.ifBlank { prev?.title.orEmpty() },
+                artist = song.artist.ifBlank { prev?.artist.orEmpty() },
+                thumbnailUrl = song.thumbnailUrl ?: prev?.thumbnailUrl,
+                duration = song.durationText ?: prev?.duration,
+                completions = (prev?.completions ?: 0) + if (isCompletion) 1 else 0,
+                quickSkips = (prev?.quickSkips ?: 0) + if (isQuickSkip) 1 else 0,
+                positives = (prev?.positives ?: 0) + if (delta > 0.0) 1 else 0,
+                slotHits = nextSlots,
+                lastInteractedMs = nowMs,
+            )
         }
 
         pruneLocked(nowMs)
@@ -237,6 +263,7 @@ class TasteBrainEngine(initial: TasteProfileSnapshot = TasteProfileSnapshot()) {
             banditArms = banditArms.toMap(),
             acousticTaste = acousticTaste,
             playlistDnas = playlistDnas.toMap(),
+            trackRecords = trackRecords.toMap(),
         )
     }
 
@@ -254,6 +281,7 @@ class TasteBrainEngine(initial: TasteProfileSnapshot = TasteProfileSnapshot()) {
         }
         acousticTaste = snap.acousticTaste
         playlistDnas.clear(); playlistDnas.putAll(snap.playlistDnas)
+        trackRecords.clear(); trackRecords.putAll(snap.trackRecords)
     }
 
     private fun updateAcousticEma(
@@ -314,6 +342,14 @@ class TasteBrainEngine(initial: TasteProfileSnapshot = TasteProfileSnapshot()) {
                 .toSet()
             dismissedVideoIds.keys.retainAll(keep)
         }
+        if (trackRecords.size > MAX_TRACK_RECORDS) {
+            val keep = trackRecords.entries
+                .sortedByDescending { it.value.lastInteractedMs }
+                .take(MAX_TRACK_RECORDS)
+                .map { it.key }
+                .toSet()
+            trackRecords.keys.retainAll(keep)
+        }
     }
 
     companion object {
@@ -322,6 +358,7 @@ class TasteBrainEngine(initial: TasteProfileSnapshot = TasteProfileSnapshot()) {
         private const val MAX_GENRES = 80
         private const val MAX_DISMISSED = 500
         private const val MAX_PLAYLIST_DNAS = 40
+        private const val MAX_TRACK_RECORDS = 300
     }
 }
 

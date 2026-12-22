@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.NotInterested
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -150,6 +151,7 @@ fun ClipReelsOverlay(
     onOpenTargetPicker: () -> Unit,
     onToggleAutoAdvance: () -> Unit,
     onCycleClipDuration: () -> Unit,
+    onShareHighlight: (Song, Long?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onClose)
@@ -263,6 +265,10 @@ fun ClipReelsOverlay(
                 onToggleLike = {
                     haptics.play(Haptic.Select)
                     onToggleLike(song, !isLiked)
+                },
+                onShareHighlight = {
+                    val startMs = if (isActiveAudio) playback.clipStartMs else highlight?.start?.startMs
+                    onShareHighlight(song, startMs)
                 },
             )
         }
@@ -405,6 +411,7 @@ private fun ReelsTrackPage(
     onSwipeOrTapDismiss: () -> Unit,
     onPlayFull: () -> Unit,
     onToggleLike: () -> Unit,
+    onShareHighlight: () -> Unit,
 ) {
     val song = rec.song
     val scope = rememberCoroutineScope()
@@ -755,6 +762,24 @@ private fun ReelsTrackPage(
                         text = stringResource(R.string.clip_discover_play_full),
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.White,
+                    )
+                }
+
+                // D2: 15s Highlight Video Share button
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                        .clickable(onClick = onShareHighlight),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Movie,
+                        contentDescription = stringResource(R.string.share_highlight_video),
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
 

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Explore
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotInterested
 import androidx.compose.material.icons.rounded.Pause
@@ -107,7 +109,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.music.bitchord.R
+import com.music.bitchord.data.bookmarks.TrackBookmarksStore
 import com.music.bitchord.data.model.LikeStatus
+import com.music.bitchord.ui.smartplaylist.HighlightShareDialogHost
+import com.music.bitchord.ui.smartplaylist.HighlightShareTarget
+import dev.chrisbanes.haze.HazeState
 import com.music.bitchord.data.model.ROW_ART_PX
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.TopPickMood
@@ -199,6 +205,9 @@ fun ClipDiscoverScreen(
     var showDnaSheet by remember { mutableStateOf(false) }
     var reelsOpen by remember { mutableStateOf(false) }
     var reelsInitialIndex by remember { mutableStateOf(0) }
+    var shareTarget by remember { mutableStateOf<HighlightShareTarget?>(null) }
+    val shareHaze = remember { HazeState() }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     val activeSongs = uiState.displayedSongs
 
@@ -442,6 +451,30 @@ fun ClipDiscoverScreen(
                                     onMuteArtist(song)
                                 },
                                 onOpenArtist = { onOpenArtist(song) },
+                                onShareHighlight = {
+                                    val startMs = if (isActive) playback.clipStartMs else highlight?.start?.startMs
+                                    shareTarget = HighlightShareTarget(
+                                        song = song,
+                                        customStartMs = startMs,
+                                        cachedLyrics = songLyrics,
+                                    )
+                                },
+                                onSaveDropBookmark = {
+                                    val ts = if (isActive) playback.clipStartMs + playback.elapsedMs else (highlight?.start?.startMs ?: 0L)
+                                    TrackBookmarksStore.add(
+                                        song = song,
+                                        timestampMs = ts,
+                                        note = context.getString(R.string.bookmark_preset_drop),
+                                    )
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        context.getString(
+                                            R.string.track_bookmark_saved_toast,
+                                            TrackBookmarksStore.formatTimestamp(ts),
+                                        ),
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
                             )
                         }
 
@@ -553,8 +586,24 @@ fun ClipDiscoverScreen(
                 },
                 onToggleAutoAdvance = onToggleAutoAdvance,
                 onCycleClipDuration = onCycleClipDuration,
+                onShareHighlight = { song, startMs ->
+                    reelsOpen = false
+                    shareTarget = HighlightShareTarget(
+                        song = song,
+                        customStartMs = startMs,
+                        cachedLyrics = lyricsMap[song.videoId],
+                    )
+                },
             )
         }
+    }
+
+    shareTarget?.let { target ->
+        HighlightShareDialogHost(
+            target = target,
+            hazeState = shareHaze,
+            onDismiss = { shareTarget = null },
+        )
     }
 }
 
@@ -940,6 +989,8 @@ private fun ClipTrackRow(
     onDismiss: () -> Unit,
     onMuteArtist: () -> Unit,
     onOpenArtist: () -> Unit,
+    onShareHighlight: () -> Unit,
+    onSaveDropBookmark: () -> Unit,
 ) {
     val song = recommendation.song
     var menuOpen by remember { mutableStateOf(false) }
@@ -1190,6 +1241,22 @@ private fun ClipTrackRow(
                         onClick = {
                             menuOpen = false
                             onToggleLike()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.share_highlight_video)) },
+                        leadingIcon = { Icon(Icons.Rounded.Movie, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onShareHighlight()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.clip_discover_save_drop)) },
+                        leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onSaveDropBookmark()
                         },
                     )
                     if (!song.artistId.isNullOrBlank()) {

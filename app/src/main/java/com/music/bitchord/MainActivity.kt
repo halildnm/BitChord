@@ -138,6 +138,15 @@ import com.music.bitchord.auth.WebSessionMode
 import com.music.bitchord.auth.YtMusicLoginScreen
 import com.music.bitchord.data.AppUpdateChecker
 import com.music.bitchord.data.AppUpdateNotifier
+import com.music.bitchord.data.bookmarks.TrackBookmarksStore
+import com.music.bitchord.data.playlist.SmartPlaylistKind
+import com.music.bitchord.ui.bookmarks.TrackBookmarkTarget
+import com.music.bitchord.ui.screens.SMART_PLAYLISTS_BROWSE_ID
+import com.music.bitchord.ui.smartplaylist.HighlightShareTarget
+import com.music.bitchord.ui.smartplaylist.PlaylistStudioTarget
+import com.music.bitchord.ui.smartplaylist.SmartOverlaysHost
+import com.music.bitchord.ui.smartplaylist.SmartPlaylistsRouteHost
+import com.music.bitchord.widget.QuickLaunchDeepLink
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.listentogether.JamInviteLink
 import com.music.bitchord.data.listentogether.ListenTogether
@@ -466,6 +475,7 @@ class MainActivity : AppCompatActivity() {
         // Likewise for a link tapped or shared from another app — see [MusicLink].
         MusicLink.consume(intent)
         AppUpdateNotifier.consumeIntent(intent)
+        QuickLaunchDeepLink.consume(intent)
         setContent {
             val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
             val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
@@ -574,6 +584,7 @@ class MainActivity : AppCompatActivity() {
         JamInviteLink.consume(intent)
         MusicLink.consume(intent)
         AppUpdateNotifier.consumeIntent(intent)
+        QuickLaunchDeepLink.consume(intent)
     }
 }
 
@@ -961,6 +972,9 @@ private fun BitChordApp(
     // doesn't bring it back — only a fresh launch does.
     var updateDialogShown by rememberSaveable { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var playlistStudioTarget by remember { mutableStateOf<PlaylistStudioTarget?>(null) }
+    var bookmarkTarget by remember { mutableStateOf<TrackBookmarkTarget?>(null) }
+    var highlightShareTarget by remember { mutableStateOf<HighlightShareTarget?>(null) }
     val updateAvailable by viewModel.updateAvailable.collectAsStateWithLifecycle()
 
     /**
@@ -2347,6 +2361,10 @@ private fun BitChordApp(
                 navigator.push(AppRoute.Spotify)
                 return@let
             }
+            if (id == SMART_PLAYLISTS_BROWSE_ID) {
+                navigator.push(AppRoute.SmartPlaylists())
+                return@let
+            }
             if ((id == "local:all" || id == "local:downloads") && !LocalMediaRepository.hasStoragePermission(context)) {
                 mediaPermissionLauncher.launch(mediaPermission)
             }
@@ -3247,6 +3265,16 @@ private fun BitChordApp(
                                     onSignIn = { webSession = WebSessionMode.SIGN_IN },
                                     onShowNotice = showQueueNotice,
                                 )
+                            } else if (pageRoute is AppRoute.SmartPlaylists) {
+                                SmartPlaylistsRouteHost(
+                                    initialKind = pageRoute.initialKind,
+                                    viewModel = viewModel,
+                                    contentPadding = listPadding,
+                                    onPlaySongs = { songs, startIndex, _ ->
+                                        if (songs.isNotEmpty()) play(songs, startIndex)
+                                    },
+                                    onShowNotice = showQueueNotice,
+                                )
                             } else if (pageRoute == AppRoute.Replay) {
                                 ReplayScreen(
                                     state = replay,
@@ -3652,6 +3680,23 @@ private fun BitChordApp(
                                                     targetPlaylistTitle = page.title,
                                                     seedSongs = (page.songs as? UiState.Success)?.data.orEmpty(),
                                                 ),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onOpenPlaylistStudio = if (
+                                        page.type == BrowseType.PLAYLIST &&
+                                        signedIn &&
+                                        page.browseId.startsWith("VL") &&
+                                        page.browseId != "VLLM" &&
+                                        (page.library == null || playlists.any { it.browseId == page.browseId })
+                                    ) {
+                                        {
+                                            playlistStudioTarget = PlaylistStudioTarget(
+                                                browseId = page.browseId,
+                                                title = page.title,
+                                                songs = (page.songs as? UiState.Success)?.data.orEmpty(),
                                             )
                                         }
                                     } else {
@@ -4146,6 +4191,7 @@ private fun BitChordApp(
                             is AppRoute.ClipDiscover -> route.targetPlaylistTitle
                                 ?.takeIf { it.isNotBlank() }
                                 ?: stringResource(R.string.clip_discover_title)
+                            is AppRoute.SmartPlaylists -> stringResource(R.string.smart_playlists_title)
                             AppRoute.AccountScrobbling -> stringResource(R.string.account_scrobbling)
                             AppRoute.Sources -> stringResource(R.string.sources)
                             AppRoute.ListenTogether -> stringResource(R.string.listen_together)
@@ -5027,6 +5073,28 @@ private fun BitChordApp(
                 // drops it for a local file via `isOffline`, this catches
                 // the rest.
                 onShare = share.takeIf { song.videoId.isNotBlank() },
+                onShareHighlightVideo = if (song.videoId.isNotBlank()) {
+                    {
+                        songActions = null
+                        highlightShareTarget = HighlightShareTarget(song = song)
+                    }
+                } else {
+                    null
+                },
+                onOpenBookmarks = if (song.videoId.isNotBlank()) {
+                    {
+                        songActions = null
+                        val currentPos = if (player.song?.videoId == song.videoId) {
+                            controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                        } else {
+                            0L
+                        }
+                        bookmarkTarget = TrackBookmarkTarget(song = song, initialPositionMs = currentPos)
+                    }
+                } else {
+                    null
+                },
+                bookmarkCount = TrackBookmarksStore.forTrack(song.videoId).size,
                 onCopyLog = if (fromPlayer && !fromQueue) {
                     {
                         songActions = null
@@ -5981,6 +6049,29 @@ private fun BitChordApp(
             hazeState = hazeState,
             onShow = { showUpdateDialog = true },
             onClose = { showUpdateDialog = false },
+        )
+
+        // ---- Smart Playlist Studio (P1/P3/P4), Drop Bookmarks (D3), Highlight Video (D2), Widget Deep Link (D4) ----
+        SmartOverlaysHost(
+            hazeState = hazeState,
+            studioTarget = playlistStudioTarget,
+            bookmarkTarget = bookmarkTarget,
+            highlightShareTarget = highlightShareTarget,
+            onDismissStudio = { playlistStudioTarget = null },
+            onDismissBookmark = { bookmarkTarget = null },
+            onDismissHighlightShare = { highlightShareTarget = null },
+            onOpenHighlightShare = { highlightShareTarget = it },
+            onSaveDjOrder = { pl, orig, reord, cb -> viewModel.reorderPlaylist(pl, orig, reord, cb) },
+            onPlayOrdered = { songs, _ -> if (songs.isNotEmpty()) play(songs, 0) },
+            onAddSongToTargetPlaylist = { target, song, cb ->
+                val pl = UserPlaylist(target.playlistId, target.title, "", null)
+                viewModel.addToPlaylists(listOf(pl), song) { added, already, _ -> cb(added > 0 || already > 0) }
+            },
+            onReloadPlaylist = { browseId -> viewModel.refreshPlaylistDetail(browseId) },
+            onSeekCurrentTrack = { ms -> controller?.seekTo(ms) },
+            onQuickLaunchClipDiscover = { navigator.push(AppRoute.ClipDiscover()) },
+            onQuickLaunchNightMode = { navigator.push(AppRoute.SmartPlaylists(SmartPlaylistKind.NIGHT_MODE)) },
+            onShowNotice = showQueueNotice,
         )
 
         if (showLyricsSources) {

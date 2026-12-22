@@ -126,6 +126,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
 import com.music.bitchord.data.LocalGroups
 import com.music.bitchord.data.OfflinePlaylists
 import com.music.bitchord.data.matchesSearch
@@ -372,6 +373,7 @@ fun DetailScreen(
     reorder: (@Composable (ArtworkPalette) -> Unit)? = null,
     /** Opens Clip Discover pre-targeted to this playlist. Null hides the entry button. */
     onOpenClipDiscover: (() -> Unit)? = null,
+    onOpenPlaylistStudio: (() -> Unit)? = null,
 ) {
     val rawSongs = (page.songs as? UiState.Success)?.data.orEmpty()
     // A folder keeps its own sort — the one its top bar menu sets — rather
@@ -616,44 +618,79 @@ fun DetailScreen(
                 }
             }
 
-            if (!isArtist && onOpenClipDiscover != null) {
+            if (!isArtist && (onOpenClipDiscover != null || onOpenPlaylistStudio != null)) {
                 item(key = "clip_discover_btn") {
-                    Box(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = HEADER_GUTTER)
                             .padding(bottom = 14.dp),
-                        contentAlignment = Alignment.Center,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(percent = 50))
-                                .background(palette.elevated.copy(alpha = 0.85f))
-                                .border(
-                                    width = 0.5.dp,
-                                    color = palette.onBackground.copy(alpha = 0.14f),
-                                    shape = RoundedCornerShape(percent = 50),
+                        if (onOpenClipDiscover != null) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(percent = 50))
+                                    .background(palette.elevated.copy(alpha = 0.85f))
+                                    .border(
+                                        width = 0.5.dp,
+                                        color = palette.onBackground.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(percent = 50),
+                                    )
+                                    .clickable(onClick = onOpenClipDiscover)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = palette.onBackground,
+                                    modifier = Modifier.size(18.dp),
                                 )
-                                .clickable(onClick = onOpenClipDiscover)
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = null,
-                                tint = palette.onBackground,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.clip_discover_playlist_button),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.clip_discover_playlist_button),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = palette.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (onOpenPlaylistStudio != null) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(if (onOpenClipDiscover != null) 0.85f else 1f)
+                                    .clip(RoundedCornerShape(percent = 50))
+                                    .background(palette.accent.copy(alpha = 0.22f))
+                                    .border(
+                                        width = 0.5.dp,
+                                        color = palette.accent.copy(alpha = 0.45f),
+                                        shape = RoundedCornerShape(percent = 50),
+                                    )
+                                    .clickable(onClick = onOpenPlaylistStudio)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = palette.onBackground,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.playlist_studio_button),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = palette.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }

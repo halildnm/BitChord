@@ -4,6 +4,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateListOf
 import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.playlist.SmartPlaylistKind
 import com.music.bitchord.ui.screens.SettingsCategory
 import com.music.bitchord.ui.screens.SettingsChoiceKind
 
@@ -63,6 +64,11 @@ sealed interface AppRoute {
         val targetPlaylistId: String? = null,
         val targetPlaylistTitle: String? = null,
         val seedSongs: List<Song> = emptyList(),
+    ) : AppRoute
+
+    /** Dynamic auto-updating Smart Playlists page (P2). */
+    data class SmartPlaylists(
+        val initialKind: SmartPlaylistKind? = null,
     ) : AppRoute
 }
 

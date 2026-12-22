@@ -1451,6 +1451,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Re-fetches a YouTube playlist's entries in place after Playlist Cleaner
+     * removes duplicates or upgrades video uploads to official audio (P3).
+     */
+    fun refreshPlaylistDetail(browseId: String) {
+        if (!requireSignIn()) return
+        viewModelScope.launch {
+            YtMusicRepository.playlistEntries(browseId).onSuccess { refreshed ->
+                libraryStale = true
+                _detailStack.value = _detailStack.value.map { page ->
+                    if (page.browseId != browseId) page
+                    else page.copy(songs = UiState.Success(refreshed.withArtwork(page.thumbnailUrl)))
+                }
+            }
+        }
+    }
+
+    /**
      * The playlist's entries as they stand on YouTube, for the reorder page —
      * see [YtMusicRepository.playlistEntries] for why not the open page's list.
      */

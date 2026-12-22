@@ -207,6 +207,8 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // On-device recommendation profile: learns implicit skips, completions,
         // time-of-day taste, playlist DNAs, and source bandit rewards.
         TasteBrain.init(this)
+        // On-device favorite drop timestamps & memory notes per track (D3).
+        com.music.bitchord.data.bookmarks.TrackBookmarksStore.init(this)
         // One cache directory can only be opened once per process, and
         // PlaybackService shares this one — so it's opened here, not there.
         AudioCache.init(this)

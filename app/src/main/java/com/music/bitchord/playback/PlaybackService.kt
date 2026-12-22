@@ -8072,24 +8072,75 @@ class PlaybackService : MediaLibraryService() {
                 // cancelled or reset would cut into a fade it is running.
                 var faded: ExoPlayer? = null
                 try {
+                    val finishTrack = AppSettings.sleepTimerFinishTrack.value
                     val fadeDurationMs = if (AppSettings.sleepTimerFadeOut.value) SleepTimer.FADE_OUT_DURATION_MS else 0L
                     val totalRemaining = deadline - SystemClock.elapsedRealtime()
-                    val waitBeforeFade = (totalRemaining - fadeDurationMs).coerceAtLeast(0L)
-                    if (waitBeforeFade > 0) delay(waitBeforeFade)
 
-                    val remainingBeforeFade = deadline - SystemClock.elapsedRealtime()
-                    if (fadeDurationMs > 0 && remainingBeforeFade > 0) {
-                        val fadeStart = SystemClock.elapsedRealtime()
-                        val actualDuration = remainingBeforeFade.coerceAtMost(fadeDurationMs)
-                        while (true) {
-                            val elapsed = SystemClock.elapsedRealtime() - fadeStart
-                            val remaining = (actualDuration - elapsed).coerceAtLeast(0L)
-                            player?.let {
-                                it.volume = SleepTimer.calculateFadeVolume(remaining, actualDuration, true)
-                                faded = it
+                    if (finishTrack) {
+                        if (totalRemaining > 0L) delay(totalRemaining)
+                        val p = player
+                        val startTrackId = p?.currentMediaItem?.mediaId
+                        val initialRemaining = if (p != null && p.isPlaying && p.duration > 0L) {
+                            (p.duration - p.currentPosition).coerceAtLeast(0L)
+                        } else {
+                            0L
+                        }
+                        if (SleepTimer.shouldFinishCurrentTrack(true, initialRemaining)) {
+                            // Prevent CrossfadeController from blending into the next song.
+                            SleepTimer.afterTrack.value = true
+                            val tailFadeMs = if (AppSettings.sleepTimerFadeOut.value) {
+                                SleepTimer.FINISH_TRACK_FADE_MS.coerceAtMost(initialRemaining)
+                            } else {
+                                0L
                             }
-                            if (elapsed >= actualDuration) break
-                            delay(100L)
+                            while (true) {
+                                val active = player ?: break
+                                if (!active.isPlaying) break
+                                if (startTrackId != null && active.currentMediaItem?.mediaId != startTrackId) break
+                                val left = if (active.duration > 0L) {
+                                    (active.duration - active.currentPosition).coerceAtLeast(0L)
+                                } else {
+                                    0L
+                                }
+                                if (left <= 250L) break
+                                if (tailFadeMs > 0L && left <= tailFadeMs) {
+                                    active.volume = SleepTimer.calculateFadeVolume(left, tailFadeMs, true)
+                                    faded = active
+                                }
+                                delay(100L)
+                            }
+                        } else if (fadeDurationMs > 0L && p != null && p.isPlaying) {
+                            val quickFade = SleepTimer.FINISH_TRACK_FADE_MS
+                            val fadeStart = SystemClock.elapsedRealtime()
+                            while (true) {
+                                val elapsed = SystemClock.elapsedRealtime() - fadeStart
+                                val remaining = (quickFade - elapsed).coerceAtLeast(0L)
+                                player?.let {
+                                    it.volume = SleepTimer.calculateFadeVolume(remaining, quickFade, true)
+                                    faded = it
+                                }
+                                if (elapsed >= quickFade) break
+                                delay(100L)
+                            }
+                        }
+                    } else {
+                        val waitBeforeFade = (totalRemaining - fadeDurationMs).coerceAtLeast(0L)
+                        if (waitBeforeFade > 0) delay(waitBeforeFade)
+
+                        val remainingBeforeFade = deadline - SystemClock.elapsedRealtime()
+                        if (fadeDurationMs > 0 && remainingBeforeFade > 0) {
+                            val fadeStart = SystemClock.elapsedRealtime()
+                            val actualDuration = remainingBeforeFade.coerceAtMost(fadeDurationMs)
+                            while (true) {
+                                val elapsed = SystemClock.elapsedRealtime() - fadeStart
+                                val remaining = (actualDuration - elapsed).coerceAtLeast(0L)
+                                player?.let {
+                                    it.volume = SleepTimer.calculateFadeVolume(remaining, actualDuration, true)
+                                    faded = it
+                                }
+                                if (elapsed >= actualDuration) break
+                                delay(100L)
+                            }
                         }
                     }
 
