@@ -56,7 +56,7 @@ object SmartPlaylistEngine {
                 monthSongs = monthSongs,
                 allTimeSongs = allTimeSongs,
                 tasteSnapshot = snapshot,
-                analysisOf = TasteBrain::analysisFor,
+                analysisOf = TasteBrain::loadAnalysisBlocking,
                 nowMs = nowMs,
             )
         }

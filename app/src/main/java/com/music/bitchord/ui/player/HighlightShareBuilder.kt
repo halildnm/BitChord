@@ -108,7 +108,7 @@ object HighlightShareBuilder {
         val durationMs = song.durationMillis()
         val resolvedStartMs = customStartMs
             ?: TrackBookmarksStore.forTrack(song.videoId).firstOrNull()?.timestampMs
-            ?: runCatching { BestParts.resolveFast(context, song).startMs }.getOrDefault(0L)
+            ?: runCatching { BestParts.resolveFast(context, song).start.startMs }.getOrDefault(0L)
 
         val clampedStart = if (durationMs > windowMs) {
             resolvedStartMs.coerceIn(0L, (durationMs - windowMs).coerceAtLeast(0L))

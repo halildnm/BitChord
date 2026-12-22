@@ -452,6 +452,12 @@ object TasteBrain {
         dna
     }
 
+    fun snapshot(): TasteProfileSnapshot = engine.snapshot()
+
+    fun isSuppressed(song: Song): Boolean = engine.isSuppressed(song)
+
+    fun analysisFor(videoId: String): TrackAnalysis? = cachedAnalysis(videoId)
+
     fun cachedAnalysis(videoId: String): TrackAnalysis? {
         analysisCache[videoId]?.let { return it }
         if (videoId in analysisMisses) return null

@@ -126,7 +126,10 @@ fun PlaylistStudioSheet(
     LaunchedEffect(target.browseId) {
         loadingEntries = true
         val fetched = withContext(Dispatchers.IO) {
-            YtMusicRepository.playlistEntries(target.browseId).getOrNull()
+            val list = YtMusicRepository.playlistEntries(target.browseId).getOrNull()
+            val toWarm = list ?: target.songs
+            toWarm.forEach { TasteBrain.loadAnalysisBlocking(it.videoId) }
+            list
         }
         if (!fetched.isNullOrEmpty()) {
             entries = fetched
@@ -138,7 +141,7 @@ fun PlaylistStudioSheet(
     // P1 state
     var djMode by remember { mutableStateOf(DjFlowMode.WARMUP_PEAK_COOLDOWN) }
     var djSaving by remember { mutableStateOf(false) }
-    val djResult: DjOrderResult = remember(entries, djMode) {
+    val djResult: DjOrderResult = remember(entries, djMode, loadingEntries) {
         PlaylistCurator.orderForDjFlow(entries, djMode, TasteBrain::analysisFor)
     }
 
@@ -176,7 +179,7 @@ fun PlaylistStudioSheet(
                 playlistId = target.playlistId,
                 playlistTitle = target.title,
                 songs = entries,
-                analysisOf = TasteBrain::analysisFor,
+                analysisOf = TasteBrain::loadAnalysisBlocking,
                 genresOf = { artist -> runCatching { ArtistFacts.genresFor(artist) }.getOrDefault(emptyList()) },
             )
             missingLoading = false
