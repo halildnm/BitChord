@@ -360,7 +360,7 @@ object TasteRanker {
                 matchPercent = (targetFit * 100.0).roundToInt().coerceIn(56, 99),
             )
         }
-        if (sessionPoints >= 7.5) {
+        if (sessionPoints >= 4.5) {
             return RecommendationReason.SessionAdapted
         }
         if (suggestedPlaylist != null && suggestedPlaylist.matchPercent >= 68) {
