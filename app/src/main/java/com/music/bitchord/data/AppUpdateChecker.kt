@@ -106,6 +106,17 @@ object AppUpdateChecker {
     private val _download = MutableStateFlow<DownloadState>(DownloadState.Idle)
     val download = _download.asStateFlow()
 
+    /** Incremented when the user taps an update notification to reopen the update sheet. */
+    private val _dialogRequest = MutableStateFlow(0)
+    val dialogRequest = _dialogRequest.asStateFlow()
+
+    fun requestOpenDialog() {
+        _dialogRequest.value += 1
+    }
+
+    @Volatile
+    private var lastCheckAtMs: Long = 0L
+
     /** Set from the UI thread when the user cancels; polled between network reads. */
     @Volatile
     private var downloadCancelled = false
@@ -117,18 +128,19 @@ object AppUpdateChecker {
         val asset: UpdateAsset?,
     )
 
-    suspend fun check() = withContext(Dispatchers.IO) {
+    suspend fun check(context: Context? = null): UpdateInfo? = withContext(Dispatchers.IO) {
+        lastCheckAtMs = System.currentTimeMillis()
         runCatching {
             val prefix = BuildConfig.UPDATE_APK_PREFIX
             val abis = Build.SUPPORTED_ABIS.toList()
             val isTv = prefix == TV_APK_PREFIX
             val candidate = newest(RELEASE_REPOS.map { repo -> candidateFrom(repo, isTv, abis, prefix) })
-                ?: return@runCatching
+                ?: return@runCatching null
             val release = candidate.release
-            val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
+            val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return@runCatching null
             val asset = candidate.asset
             if (isNewer(candidate.version, BuildConfig.VERSION_NAME)) {
-                _available.value = UpdateInfo(
+                val info = UpdateInfo(
                     version = candidate.version,
                     releaseUrl = url,
                     apkUrl = asset?.url,
@@ -136,7 +148,44 @@ object AppUpdateChecker {
                     apkSize = asset?.size,
                     notes = release["body"]?.jsonPrimitive?.contentOrNull,
                 )
+                _available.value = info
+                if (context != null) {
+                    adoptPreDownloadedApk(context, info)
+                }
+                info
+            } else {
+                null
             }
+        }.getOrNull()
+    }
+
+    /**
+     * Throttled version of [check] used on foreground resume so long-lived
+     * music sessions discover new releases without polling GitHub on every switch.
+     */
+    suspend fun checkIfStale(
+        context: Context,
+        minIntervalMs: Long = 30L * 60_000L,
+    ): UpdateInfo? {
+        val elapsed = System.currentTimeMillis() - lastCheckAtMs
+        if (lastCheckAtMs > 0L && elapsed < minIntervalMs) {
+            return _available.value
+        }
+        return check(context)
+    }
+
+    private fun adoptPreDownloadedApk(context: Context, info: UpdateInfo) {
+        if (downloadJob?.isActive == true || _download.value is DownloadState.Ready) return
+        val target = File(File(context.cacheDir, CACHE_SUBDIR), apkFileName(info.version))
+        if (!target.isFile) return
+        val failure = verifyDownload(info.apkSize, info.apkSha256, target)
+        val archive = runCatching {
+            context.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
+        }.getOrNull()
+        if (failure == null && isExpectedPackage(archive?.packageName, context.packageName)) {
+            _download.value = DownloadState.Ready(target)
+        } else {
+            target.delete()
         }
     }
 
@@ -208,22 +257,31 @@ object AppUpdateChecker {
         return best
     }
 
+    internal fun apkFileName(version: String): String = "bitchord-$version.apk"
+
+    internal fun versionFromApkFileName(name: String): String? {
+        if (!name.startsWith("bitchord-") || !name.endsWith(".apk")) return null
+        return name.removePrefix("bitchord-").removeSuffix(".apk").takeIf { it.isNotBlank() }
+    }
+
+    internal fun shouldKeepCachedUpdateFile(fileName: String, currentVersion: String): Boolean {
+        if (fileName.endsWith(PARTIAL_SUFFIX)) return true
+        val version = versionFromApkFileName(fileName) ?: return false
+        return isNewer(version, currentVersion)
+    }
+
     /**
-     * Wipes any APK left over from a previous run. Called once at cold start
-     * so a downloaded update is only ever "Install Now" for the session that
-     * downloaded it — the next launch starts clean rather than trying to work
-     * out whether a leftover file is still good.
+     * Wipes stale or already-installed APKs left over from previous versions.
+     * A pre-downloaded APK for a *newer* version is preserved so [check] can
+     * re-verify its SHA-256 and offer "Install Now" immediately without
+     * re-downloading.
      */
     suspend fun clearCache(context: Context) = withContext(Dispatchers.IO) {
-        // The download now outlives the activity, so this can run in a process
-        // that is still downloading, or already holds a finished APK that the
-        // dialog offers as "Install Now": leave both alone.
         if (downloadJob?.isActive == true || _download.value is DownloadState.Ready) return@withContext
-        // A half-finished `.part` file is kept on purpose: it is what lets an
-        // interrupted download pick up where it stopped instead of starting over
-        // (a leftover for an older version is removed by the next [downloadApk]).
-        File(context.cacheDir, CACHE_SUBDIR).listFiles()?.forEach {
-            if (!it.name.endsWith(PARTIAL_SUFFIX)) it.delete()
+        File(context.cacheDir, CACHE_SUBDIR).listFiles()?.forEach { file ->
+            if (!shouldKeepCachedUpdateFile(file.name, BuildConfig.VERSION_NAME)) {
+                file.delete()
+            }
         }
     }
 
@@ -312,8 +370,12 @@ object AppUpdateChecker {
         _download.value = DownloadState.Downloading(0f)
 
         val dir = File(context.cacheDir, CACHE_SUBDIR).apply { mkdirs() }
-        val target = File(dir, "bitchord-${info.version}.apk")
+        val target = File(dir, apkFileName(info.version))
         val partial = File(dir, target.name + PARTIAL_SUFFIX)
+        if (target.isFile && verifyDownload(info.apkSize, info.apkSha256, target) == null) {
+            _download.value = DownloadState.Ready(target)
+            return@withContext
+        }
         // Drop anything that isn't this version's partial download.
         dir.listFiles()?.forEach { if (it != partial) it.delete() }
 
@@ -553,7 +615,7 @@ object AppUpdateChecker {
      * the tag it was testing toward. Without this, a beta and the release it
      * matches compare equal and testers never get nudged onto the real build.
      */
-    private fun isNewer(latest: String, current: String): Boolean {
+    internal fun isNewer(latest: String, current: String): Boolean {
         val l = parseVersion(latest)
         val c = parseVersion(current)
         for (i in 0 until maxOf(l.parts.size, c.parts.size)) {

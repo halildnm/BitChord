@@ -137,6 +137,7 @@ import com.music.bitchord.auth.SpotifyLoginScreen
 import com.music.bitchord.auth.WebSessionMode
 import com.music.bitchord.auth.YtMusicLoginScreen
 import com.music.bitchord.data.AppUpdateChecker
+import com.music.bitchord.data.AppUpdateNotifier
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.listentogether.JamInviteLink
 import com.music.bitchord.data.listentogether.ListenTogether
@@ -464,6 +465,7 @@ class MainActivity : AppCompatActivity() {
         JamInviteLink.consume(intent)
         // Likewise for a link tapped or shared from another app — see [MusicLink].
         MusicLink.consume(intent)
+        AppUpdateNotifier.consumeIntent(intent)
         setContent {
             val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
             val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
@@ -571,6 +573,7 @@ class MainActivity : AppCompatActivity() {
         PlayerDeepLink.consume(intent)
         JamInviteLink.consume(intent)
         MusicLink.consume(intent)
+        AppUpdateNotifier.consumeIntent(intent)
     }
 }
 
@@ -5972,11 +5975,13 @@ private fun BitChordApp(
         }
 
         // ---- Update available (once per launch; held until the welcome is done) ----
-        if (showUpdateDialog && onboardingComplete) {
-            updateNotice?.let { update ->
-                UpdateDialogHost(update, hazeState, onClose = { showUpdateDialog = false })
-            }
-        }
+        UpdateDialogHost(
+            update = updateNotice,
+            visible = showUpdateDialog && onboardingComplete,
+            hazeState = hazeState,
+            onShow = { showUpdateDialog = true },
+            onClose = { showUpdateDialog = false },
+        )
 
         if (showLyricsSources) {
             BackHandler { showLyricsSources = false }
@@ -6867,11 +6872,43 @@ private fun Float?.orZero(): Float = this ?: 0f
  */
 @Composable
 private fun UpdateDialogHost(
-    update: AppUpdateChecker.UpdateInfo,
+    update: AppUpdateChecker.UpdateInfo?,
+    visible: Boolean,
     hazeState: HazeState,
+    onShow: () -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val dialogRequest by AppUpdateChecker.dialogRequest.collectAsStateWithLifecycle()
+    val download by AppUpdateChecker.download.collectAsStateWithLifecycle()
+    var autoInstallOnReady by remember(update?.version) { mutableStateOf(false) }
+
+    LaunchedEffect(dialogRequest) {
+        if (dialogRequest > 0) {
+            if (AppUpdateChecker.available.value == null) {
+                AppUpdateChecker.check(context)
+            }
+            if (AppUpdateChecker.available.value != null) {
+                onShow()
+            }
+        }
+    }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            AppUpdateNotifier.cancelNotification(context)
+        }
+    }
+
+    LaunchedEffect(download, autoInstallOnReady, visible) {
+        if (visible && autoInstallOnReady && download is AppUpdateChecker.DownloadState.Ready) {
+            autoInstallOnReady = false
+            AppUpdateChecker.installApk(context, (download as AppUpdateChecker.DownloadState.Ready).file)
+        }
+    }
+
+    if (!visible || update == null) return
+
     UpdateAvailableDialog(
         version = update.version,
         notes = update.notes,
@@ -6879,9 +6916,13 @@ private fun UpdateDialogHost(
         // A download in progress keeps running behind the closed
         // sheet — only the sheet itself goes away. The top bar's
         // update icon reopens it onto whatever state it reached.
-        onDismiss = onClose,
+        onDismiss = {
+            autoInstallOnReady = false
+            onClose()
+        },
         onDownload = {
             if (update.apkUrl != null) {
+                autoInstallOnReady = true
                 AppUpdateChecker.startDownload(context)
             } else {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl)))
@@ -6889,6 +6930,7 @@ private fun UpdateDialogHost(
             }
         },
         onCancelDownload = {
+            autoInstallOnReady = false
             AppUpdateChecker.cancelDownload()
         },
         onInstall = {
@@ -6896,6 +6938,7 @@ private fun UpdateDialogHost(
             ready?.let { AppUpdateChecker.installApk(context, it.file) }
         },
         onOpenReleasePage = {
+            autoInstallOnReady = false
             AppUpdateChecker.resetDownload()
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl)))
             onClose()

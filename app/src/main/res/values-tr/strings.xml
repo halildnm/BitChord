@@ -1789,4 +1789,11 @@
     <string name="clip_discover_src_playlist">Playlist Radyoları</string>
     <string name="clip_discover_src_trending">Trendler &amp; Listeler</string>
     <string name="clip_discover_src_mood">Ruh Hali İstasyonları</string>
+
+    <!-- OTA App Update Notifications -->
+    <string name="app_updates_channel">Uygulama güncellemeleri</string>
+    <string name="update_notif_available_title">Yeni BitChord güncellemesi: v%1$s</string>
+    <string name="update_notif_available_text">En yeni güncellemeyi indirip kurmak için dokun.</string>
+    <string name="update_notif_ready_title">BitChord v%1$s kuruluma hazır</string>
+    <string name="update_notif_ready_text">Wi-Fi üzerinden indirildi ve doğrulandı. Güncellemek için dokun.</string>
 </resources>

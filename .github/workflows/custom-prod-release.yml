@@ -9,6 +9,9 @@ concurrency:
   group: custom-prod-release-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build-phone-prod-release:
     name: Phone Prod Release APK
@@ -83,6 +86,50 @@ jobs:
             app/build/outputs/apk/prod/release/*arm64-v8a*.apk
             app/build/outputs/apk/prod/release/*universal*.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release for In-App OTA Updates
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION_NAME=$(grep -E 'extra\["bitchordVersionName"\]' build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::Could not read bitchordVersionName from build.gradle.kts"
+            exit 1
+          fi
+          TAG="v${VERSION_NAME}"
+          mkdir -p release-apks
+          ARM64_APK=$(ls app/build/outputs/apk/prod/release/*arm64-v8a*-release.apk | head -n 1)
+          UNIV_APK=$(ls app/build/outputs/apk/prod/release/*universal*-release.apk | head -n 1)
+          if [ -z "$ARM64_APK" ] || [ -z "$UNIV_APK" ]; then
+            echo "::error::Expected arm64-v8a and universal signed APKs were not found"
+            exit 1
+          fi
+          cp "$ARM64_APK" "release-apks/BitChord-${TAG}_arm64-v8a.apk"
+          cp "$UNIV_APK" "release-apks/BitChord-${TAG}.apk"
+          ls -lh release-apks/
+
+          NOTES=$(git log -1 --pretty=format:"### %s%n%n%b")
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "release-apks/BitChord-${TAG}_arm64-v8a.apk" \
+              "release-apks/BitChord-${TAG}.apk" \
+              --repo "${{ github.repository }}" \
+              --clobber
+            gh release edit "$TAG" \
+              --repo "${{ github.repository }}" \
+              --latest \
+              --title "BitChord ${TAG}" \
+              --notes "$NOTES"
+          else
+            gh release create "$TAG" \
+              "release-apks/BitChord-${TAG}_arm64-v8a.apk" \
+              "release-apks/BitChord-${TAG}.apk" \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --latest \
+              --title "BitChord ${TAG}" \
+              --notes "$NOTES"
+          fi
 
       - name: Upload Test Reports on Failure
         if: failure()

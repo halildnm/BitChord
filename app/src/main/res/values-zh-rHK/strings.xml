@@ -1774,4 +1774,11 @@
     <string name="clip_discover_src_playlist">Playlist Radios</string>
     <string name="clip_discover_src_trending">Trending &amp; Charts</string>
     <string name="clip_discover_src_mood">Mood Stations</string>
+
+    <!-- OTA App Update Notifications -->
+    <string name="app_updates_channel">App updates</string>
+    <string name="update_notif_available_title">BitChord v%1$s is available</string>
+    <string name="update_notif_available_text">Tap to download and install the latest update.</string>
+    <string name="update_notif_ready_title">BitChord v%1$s is ready to install</string>
+    <string name="update_notif_ready_text">Downloaded over Wi-Fi and verified. Tap to update now.</string>
 </resources>
