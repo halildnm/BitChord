@@ -10,6 +10,7 @@ import com.music.bitchord.data.ai.ArtistReportContext
 import com.music.bitchord.data.ai.FallbackReportBuilder
 import com.music.bitchord.data.ai.GeminiAiClient
 import com.music.bitchord.data.ai.GeminiApiException
+import com.music.bitchord.data.ai.GeminiModel
 import com.music.bitchord.data.ai.MusicBrainzArtistInfo
 import com.music.bitchord.data.ai.MusicBrainzRecordingInfo
 import com.music.bitchord.data.ai.MusicKnowledgeGrounding
@@ -436,5 +437,18 @@ class AiMusicReportTest {
         )
         assertEquals("Music", enEmptyArtist.primaryGenre)
         assertTrue(enEmptyArtist.overview.contains("Unknown Artist"))
+    }
+
+    @Test
+    fun `gemini model fallback and cache clear behave as expected`() {
+        assertEquals(GeminiModel.FLASH_2_5_LITE, GeminiModel.fromId("gemini-2.5-flash-lite"))
+        assertEquals(GeminiModel.FLASH_2_5, GeminiModel.fromId("unknown"))
+
+        val engine = AiReportCacheEngine()
+        engine.putSong(sampleSongReport("s1"))
+        engine.putArtist(sampleArtistReport("a1"))
+        assertEquals(2, engine.totalCount())
+        engine.clear()
+        assertEquals(0, engine.totalCount())
     }
 }
