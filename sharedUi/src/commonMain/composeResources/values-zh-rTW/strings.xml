@@ -223,4 +223,7 @@
     <string name="mixes_yours">你的混音</string>
     <string name="mixes_none">暫無混音。繼續收聽，YouTube Music 會為你生成混音。</string>
     <string name="home_chip_empty">這裡暫時沒有內容。</string>
+    <!-- AI Song Summary tab -->
+    <string name="open_ai_summary">顯示 AI 摘要</string>
+    <string name="close_ai_summary">隱藏 AI 摘要</string>
 </resources>

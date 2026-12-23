@@ -76,6 +76,11 @@ fun SmartOverlaysHost(
     onQuickLaunchClipDiscover: () -> Unit,
     onQuickLaunchNightMode: () -> Unit,
     onShowNotice: (String) -> Unit,
+    aiSongTarget: Song? = null,
+    showAiSettings: Boolean = false,
+    onDismissAiSong: () -> Unit = {},
+    onOpenAiSettings: () -> Unit = {},
+    onDismissAiSettings: () -> Unit = {},
 ) {
     // D4: Home-screen widget deep-link consumer
     val pendingLaunch by QuickLaunchDeepLink.pending.collectAsStateWithLifecycle()
@@ -124,6 +129,25 @@ fun SmartOverlaysHost(
             target = target,
             hazeState = hazeState,
             onDismiss = onDismissHighlightShare,
+        )
+    }
+
+    // AI Song Summary bottom sheet
+    aiSongTarget?.let { song ->
+        com.music.bitchord.ui.ai.SongAiReportSheet(
+            song = song,
+            onOpenSettings = {
+                onDismissAiSong()
+                onOpenAiSettings()
+            },
+            onDismiss = onDismissAiSong,
+        )
+    }
+
+    // AI Settings sheet (Gemini API key, model & cache)
+    if (showAiSettings) {
+        com.music.bitchord.ui.ai.AiSettingsSheet(
+            onDismiss = onDismissAiSettings,
         )
     }
 }

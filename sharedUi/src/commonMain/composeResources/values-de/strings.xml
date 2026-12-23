@@ -223,4 +223,7 @@
     <string name="mixes_yours">Deine Mixe</string>
     <string name="mixes_none">Noch keine Mixe. Hör weiter Musik, dann erstellt YouTube Music welche für dich.</string>
     <string name="home_chip_empty">Hierzu gibt es gerade nichts.</string>
+    <!-- AI Song Summary tab -->
+    <string name="open_ai_summary">KI-Zusammenfassung anzeigen</string>
+    <string name="close_ai_summary">KI-Zusammenfassung ausblenden</string>
 </resources>

@@ -9,6 +9,9 @@
         <exclude domain="sharedpref" path="bitchord_auth_plain.xml" />
         <exclude domain="sharedpref" path="bitchord_sources.xml" />
         <exclude domain="sharedpref" path="bitchord_sources_plain.xml" />
+        <!-- Optional Gemini API key (Keystore-wrapped encrypted store and fallback). -->
+        <exclude domain="sharedpref" path="bitchord_ai.xml" />
+        <exclude domain="sharedpref" path="bitchord_ai_plain.xml" />
         <!-- Tester code and addon token: credentials for this phone's owner
              (see AddonAuth); *_secure is encrypted, unsuffixed is legacy/fallback. -->
         <exclude domain="sharedpref" path="bitchord_tester.xml" />
@@ -34,6 +37,9 @@
         <exclude domain="sharedpref" path="bitchord_auth_plain.xml" />
         <exclude domain="sharedpref" path="bitchord_sources.xml" />
         <exclude domain="sharedpref" path="bitchord_sources_plain.xml" />
+        <!-- Optional Gemini API key (Keystore-wrapped encrypted store and fallback). -->
+        <exclude domain="sharedpref" path="bitchord_ai.xml" />
+        <exclude domain="sharedpref" path="bitchord_ai_plain.xml" />
         <!-- Tester code and addon token: credentials for this phone's owner
              (see AddonAuth); *_secure is encrypted, unsuffixed is legacy/fallback. -->
         <exclude domain="sharedpref" path="bitchord_tester.xml" />

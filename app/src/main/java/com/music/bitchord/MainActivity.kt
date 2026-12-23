@@ -975,6 +975,8 @@ private fun BitChordApp(
     var playlistStudioTarget by remember { mutableStateOf<PlaylistStudioTarget?>(null) }
     var bookmarkTarget by remember { mutableStateOf<TrackBookmarkTarget?>(null) }
     var highlightShareTarget by remember { mutableStateOf<HighlightShareTarget?>(null) }
+    var aiSongTarget by remember { mutableStateOf<Song?>(null) }
+    var showAiSettings by remember { mutableStateOf(false) }
     val updateAvailable by viewModel.updateAvailable.collectAsStateWithLifecycle()
 
     /**
@@ -3446,6 +3448,7 @@ private fun BitChordApp(
                                     onSpotifyCanvasAuth = { showSpotifyCanvasAuth = true },
                                     onAppLanguage = { showAppLanguage = true },
                                     onEditSignatureApi = { editingSignatureApi = true },
+                                    onOpenAiSettings = { showAiSettings = true },
                                     onEditProxy = { showProxyEditor = true },
                                     onConfirmBitPerfect = { confirmBitPerfect = it },
                                     onConfirmFixedVolume = { confirmFixedVolume = true },
@@ -3702,6 +3705,7 @@ private fun BitChordApp(
                                     } else {
                                         null
                                     },
+                                    onOpenAiSettings = { showAiSettings = true },
                                     reorder = if (reordering != null) {
                                         { palette ->
                                             ReorderPlaylistPage(
@@ -5095,6 +5099,14 @@ private fun BitChordApp(
                     null
                 },
                 bookmarkCount = TrackBookmarksStore.forTrack(song.videoId).size,
+                onOpenAiSummary = if (song.title.isNotBlank()) {
+                    {
+                        songActions = null
+                        aiSongTarget = song
+                    }
+                } else {
+                    null
+                },
                 onCopyLog = if (fromPlayer && !fromQueue) {
                     {
                         songActions = null
@@ -6072,6 +6084,11 @@ private fun BitChordApp(
             onQuickLaunchClipDiscover = { navigator.push(AppRoute.ClipDiscover()) },
             onQuickLaunchNightMode = { navigator.push(AppRoute.SmartPlaylists(SmartPlaylistKind.NIGHT_MODE)) },
             onShowNotice = showQueueNotice,
+            aiSongTarget = aiSongTarget,
+            showAiSettings = showAiSettings,
+            onDismissAiSong = { aiSongTarget = null },
+            onOpenAiSettings = { showAiSettings = true },
+            onDismissAiSettings = { showAiSettings = false },
         )
 
         if (showLyricsSources) {

@@ -223,4 +223,7 @@
     <string name="mixes_yours">Mikslerin</string>
     <string name="mixes_none">Henüz miks yok. Dinlemeye devam et, YouTube Music senin için miksler oluşturacak.</string>
     <string name="home_chip_empty">Şu anda burada bir şey yok.</string>
+    <!-- AI Song Summary tab -->
+    <string name="open_ai_summary">Yapay zekâ özetini göster</string>
+    <string name="close_ai_summary">Yapay zekâ özetini gizle</string>
 </resources>

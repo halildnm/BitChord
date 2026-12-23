@@ -306,4 +306,7 @@
     <string name="best_part_description">베스트 파트로 건너뛰기</string>
     <string name="automix_overview_unavailable">예정된 Automix 전환 없음</string>
     <string name="home_chip_empty">지금은 여기에 아무것도 없어요.</string>
+    <!-- AI Song Summary tab -->
+    <string name="open_ai_summary">AI 요약 보기</string>
+    <string name="close_ai_summary">AI 요약 숨기기</string>
 </resources>

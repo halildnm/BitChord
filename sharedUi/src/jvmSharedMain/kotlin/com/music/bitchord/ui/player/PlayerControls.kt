@@ -70,6 +70,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Headphones
@@ -796,11 +797,98 @@ internal fun PlayerActionRow(
     onListenTogether: () -> Unit,
     /** Opens [ListenTogetherMembersSheet] rather than settings directly. */
     onOpenListenTogetherMembers: () -> Unit,
+    aiSummaryOpen: Boolean = false,
+    onToggleAiSummary: () -> Unit = {},
 ) {
     val showPartyButton by PlayerSettings.showListenTogetherButton.collectAsStateWithLifecycle()
     val inParty = rememberPartyBadge().inParty
+    val showAiButton = PlayerPlatform.host.aiSummaryAvailable
     // Just the output glyph in the middle.
     val compact = !showPartyButton && !inParty
+
+    val (badgeIcon, badgeStatus) = when {
+        repeatMode == RepeatModes.ONE -> BitChordIcons.QueueRepeatOne to Res.string.repeat_one
+        shuffleEnabled -> BitChordIcons.QueueShuffle to Res.string.shuffle_on
+        repeatMode == RepeatModes.ALL -> BitChordIcons.QueueRepeat to Res.string.repeat_all
+        else -> null to null
+    }
+    val anyBadge = badgeIcon != null || autoplayEnabled
+    val blendInParent = anyBadge && LocalPlayerChrome.current
+    val queueStatus = listOfNotNull(
+        badgeStatus?.let { stringResource(it) },
+        if (autoplayEnabled) stringResource(Res.string.autoplay_on) else null,
+    ).joinToString(", ").takeIf { it.isNotEmpty() && !queueOpen }
+
+    val queueGlyph: @Composable () -> Unit = {
+        Box(
+            Modifier
+                .then(if (badgeIcon != null) Modifier.queueRepeatDisc(queueRepeatBadgePresence) else Modifier)
+                .then(if (autoplayEnabled) Modifier.queueRepeatDisc(queueAutoplayBadgePresence, bottom = true) else Modifier)
+                .then(
+                    when {
+                        blendInParent && queueOpen && !BOTTOM_ROW_BRIGHT -> Modifier.additiveChrome(true)
+                        blendInParent -> Modifier.brightRowChrome(blendInParent)
+                        // Even in plain mode, the cut-out must erase only queue ink.
+                        anyBadge -> Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        else -> Modifier
+                    },
+                ),
+        ) {
+            BottomGlyph(
+                icon = BitChordIcons.Queue,
+                contentDescription = stringResource(Res.string.up_next),
+                onClick = onToggleQueue,
+                highlighted = queueOpen,
+                haptic = if (queueOpen) Haptic.Tap else Haptic.Expand,
+                vibrant = true,
+                statusDescription = queueStatus,
+                blendInParent = blendInParent,
+            )
+            if (badgeIcon != null) {
+                QueueRepeatBadge(badgeIcon, queueRepeatBadgePresence, blendInParent, Modifier.matchParentSize())
+            }
+            if (autoplayEnabled) {
+                QueueRepeatBadge(
+                    BitChordIcons.Infinity,
+                    queueAutoplayBadgePresence,
+                    blendInParent,
+                    Modifier.matchParentSize(),
+                    bottom = true,
+                )
+            }
+        }
+    }
+
+    if (showAiButton) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BottomGlyph(
+                icon = BitChordIcons.LyricsQuote,
+                contentDescription = stringResource(if (lyricsOpen) Res.string.close_lyrics else Res.string.open_lyrics),
+                onClick = onToggleLyrics,
+                highlighted = lyricsOpen,
+                vibrant = true,
+            )
+            BottomGlyph(
+                icon = Icons.Rounded.AutoAwesome,
+                contentDescription = stringResource(if (aiSummaryOpen) Res.string.close_ai_summary else Res.string.open_ai_summary),
+                onClick = onToggleAiSummary,
+                highlighted = aiSummaryOpen,
+                vibrant = true,
+            )
+            OutputPartyPill(
+                onOutput = onOpenOutput,
+                onParty = onListenTogether,
+                onOpenMembers = onOpenListenTogetherMembers,
+            )
+            queueGlyph()
+        }
+        return
+    }
+
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Keep the original output/party spacing and the closer inset for a
         // lone output glyph. Only party visibility changes the spacing now.
@@ -840,62 +928,12 @@ internal fun PlayerActionRow(
                 onParty = onListenTogether,
                 onOpenMembers = onOpenListenTogetherMembers,
             )
-            val (badgeIcon, badgeStatus) = when {
-                repeatMode == RepeatModes.ONE -> BitChordIcons.QueueRepeatOne to Res.string.repeat_one
-                shuffleEnabled -> BitChordIcons.QueueShuffle to Res.string.shuffle_on
-                repeatMode == RepeatModes.ALL -> BitChordIcons.QueueRepeat to Res.string.repeat_all
-                else -> null to null
-            }
-            // AutoPlay takes the opposite corner, so it shows beside whichever
-            // of shuffle and repeat is up rather than competing for one spot.
-            val anyBadge = badgeIcon != null || autoplayEnabled
-            // Keep the glyphs' shared artwork blend, but lay the press disc
-            // behind that layer so its translucency isn't dodged with the ink.
-            val blendInParent = anyBadge && LocalPlayerChrome.current
-            val status = listOfNotNull(
-                badgeStatus?.let { stringResource(it) },
-                if (autoplayEnabled) stringResource(Res.string.autoplay_on) else null,
-            ).joinToString(", ").takeIf { it.isNotEmpty() && !queueOpen }
             Box(
                 Modifier
                     .align(Alignment.CenterEnd)
-                    .offset { IntOffset(-(closeIn.toPx() * compactness.value).roundToInt(), 0) }
-                    .then(if (badgeIcon != null) Modifier.queueRepeatDisc(queueRepeatBadgePresence) else Modifier)
-                    .then(if (autoplayEnabled) Modifier.queueRepeatDisc(queueAutoplayBadgePresence, bottom = true) else Modifier)
-                    .then(
-                        when {
-                            blendInParent && queueOpen && !BOTTOM_ROW_BRIGHT -> Modifier.additiveChrome(true)
-                            blendInParent -> Modifier.brightRowChrome(blendInParent)
-                            // Even in plain mode, the cut-out must erase only queue ink.
-                            anyBadge -> Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                            else -> Modifier
-                        },
-                    ),
+                    .offset { IntOffset(-(closeIn.toPx() * compactness.value).roundToInt(), 0) },
             ) {
-                BottomGlyph(
-                    icon = BitChordIcons.Queue,
-                    contentDescription = stringResource(Res.string.up_next),
-                    onClick = onToggleQueue,
-                    highlighted = queueOpen,
-                    haptic = if (queueOpen) Haptic.Tap else Haptic.Expand,
-                    vibrant = true,
-                    statusDescription = status,
-                    blendInParent = blendInParent,
-                )
-                if (badgeIcon != null) {
-                    // Draw above the selected cut-out, not into it. This overlay
-                    // measures only after the unchanged button fixes the size.
-                    QueueRepeatBadge(badgeIcon, queueRepeatBadgePresence, blendInParent, Modifier.matchParentSize())
-                }
-                if (autoplayEnabled) {
-                    QueueRepeatBadge(
-                        BitChordIcons.Infinity,
-                        queueAutoplayBadgePresence,
-                        blendInParent,
-                        Modifier.matchParentSize(),
-                        bottom = true,
-                    )
-                }
+                queueGlyph()
             }
         }
     }

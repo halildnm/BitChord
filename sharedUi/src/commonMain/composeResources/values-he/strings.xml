@@ -223,4 +223,7 @@
     <string name="mixes_yours">המיקסים שלך</string>
     <string name="mixes_none">עדיין אין מיקסים. המשיכו להאזין ו-YouTube Music ייצור עבורכם מיקסים.</string>
     <string name="home_chip_empty">אין כאן כלום כרגע.</string>
+    <!-- AI Song Summary tab -->
+    <string name="open_ai_summary">הצג סיכום AI</string>
+    <string name="close_ai_summary">הסתר סיכום AI</string>
 </resources>

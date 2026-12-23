@@ -1201,6 +1201,7 @@ fun NowPlayingScreen(
     var lyricsOpen by remember {
         mutableStateOf(restoredPlayerScreen == LastPlayerScreen.LYRICS)
     }
+    var aiSummaryOpen by remember { mutableStateOf(false) }
     val queueSlide = remember { mutableFloatStateOf(0f) }
     // Expensive, song-scoped preparation is deliberately staggered. The small
     // backdrop decode runs after the track hand-off has settled; lyrics and
@@ -1215,17 +1216,20 @@ fun NowPlayingScreen(
         delay(650)
         playerPrewarmStage = 3 // queue layout and initial scroll
     }
-    // Whether the lyrics or queue list is actively mid-scroll. The player's own
-    // swipe gestures — skip-by-drag and the dismiss band — are suppressed for
-    // as long as either is true, so a scroll that grazes past a list's edge
-    // can never be misread as a drag meant for the player underneath it. Reset
-    // whenever the owning panel closes, since a list scrolled mid-transition
-    // out never gets a matching "stopped scrolling" event of its own.
+    // Whether the lyrics, queue or AI summary list is actively mid-scroll. The
+    // player's own swipe gestures — skip-by-drag and the dismiss band — are
+    // suppressed for as long as any is true, so a scroll that grazes past a
+    // list's edge can never be misread as a drag meant for the player
+    // underneath it. Reset whenever the owning panel closes, since a list
+    // scrolled mid-transition out never gets a matching "stopped scrolling"
+    // event of its own.
     var lyricsScrolling by remember { mutableStateOf(false) }
     var queueScrolling by remember { mutableStateOf(false) }
+    var aiScrolling by remember { mutableStateOf(false) }
     LaunchedEffect(lyricsOpen) { if (!lyricsOpen) lyricsScrolling = false }
     LaunchedEffect(queueOpen) { if (!queueOpen) queueScrolling = false }
-    val panelScrolling = lyricsScrolling || queueScrolling
+    LaunchedEffect(aiSummaryOpen) { if (!aiSummaryOpen) aiScrolling = false }
+    val panelScrolling = lyricsScrolling || queueScrolling || aiScrolling
     var lyricsControlsOpen by remember {
         mutableStateOf(restoredPlayerScreen == LastPlayerScreen.LYRICS)
     }
@@ -1266,6 +1270,7 @@ fun NowPlayingScreen(
         lyricsControlsOpen = true
         lyricsOpen = true
         queueOpen = false
+        aiSummaryOpen = false
     }
     val closeLyrics: () -> Unit = {
         lyricsControlsOpen = false
@@ -1274,9 +1279,21 @@ fun NowPlayingScreen(
     val toggleLyrics: () -> Unit = {
         if (lyricsOpen) closeLyrics() else openLyrics()
     }
+    val openAiSummary: () -> Unit = {
+        lyricsControlsOpen = false
+        lyricsOpen = false
+        queueOpen = false
+        aiSummaryOpen = true
+    }
+    val closeAiSummary: () -> Unit = {
+        aiSummaryOpen = false
+    }
+    val toggleAiSummary: () -> Unit = {
+        if (aiSummaryOpen) closeAiSummary() else openAiSummary()
+    }
     val toggleQueue: () -> Unit = {
         val opening = !queueOpen
-        if (opening && lyricsOpen) queueSlide.floatValue = 1f
+        if (opening && (lyricsOpen || aiSummaryOpen)) queueSlide.floatValue = 1f
         // With the queue rather than after it, for the reason [openLyrics]
         // gives: left to the effect above, it was a second recomposition of
         // the whole player on the sleeve's first frame of moving.
@@ -1285,7 +1302,10 @@ fun NowPlayingScreen(
             queueControlsOpen = true
         }
         queueOpen = opening
-        if (opening) closeLyrics()
+        if (opening) {
+            closeLyrics()
+            aiSummaryOpen = false
+        }
     }
     val lyricsLoadingLines = stringArrayResource(Res.array.lyrics_loading_lines)
     val lyricsLoadingText = remember(song.videoId) { lyricsLoadingLines.random() }
@@ -1389,6 +1409,7 @@ fun NowPlayingScreen(
     // always leaves lyrics in one step, whether it starts over the lyrics list
     // or over the half-player at the bottom.
     PlayerBackHandler(enabled = lyricsOpen, onBack = closeLyrics)
+    PlayerBackHandler(enabled = aiSummaryOpen, onBack = closeAiSummary)
 
     // Back out of the queue to the player.
     PlayerBackHandler(enabled = queueOpen) {
@@ -1526,7 +1547,7 @@ fun NowPlayingScreen(
     // How collapsed the sleeve is, whichever surface asked for it — one 420ms
     // ease for the queue and the lyrics both.
     val animatedCollapse = animateFloatAsState(
-        targetValue = if (lyricsOpen || queueOpen) 1f else 0f,
+        targetValue = if (lyricsOpen || queueOpen || aiSummaryOpen) 1f else 0f,
         animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
         label = "sleeveCollapse",
     )
@@ -1542,7 +1563,7 @@ fun NowPlayingScreen(
     // and draw lambdas call it where they place or paint; composition only asks
     // the thresholds below, each of which changes once per collapse.
     val p: () -> Float = {
-        val queueOwnsCollapse = !lyricsOpen &&
+        val queueOwnsCollapse = !lyricsOpen && !aiSummaryOpen &&
             (queueOpen || queueDragging || queueSlide.floatValue > 0.001f)
         if (queueOwnsCollapse) queueSlide.floatValue else animatedCollapse.value
     }
@@ -1685,7 +1706,7 @@ fun NowPlayingScreen(
     // off that, its last few frames would resize the view and rebuild its
     // fade for a picture nobody can see.
     val heroClipMounted = canvas?.takeIf {
-        heroMode && (!(lyricsOpen || queueOpen) || !collapseDone)
+        heroMode && (!(lyricsOpen || queueOpen || aiSummaryOpen) || !collapseDone)
     }
     val clipFullscreen = spotifyCanvasOnPhone &&
         heroClipMounted?.source == CanvasSource.SPOTIFY
@@ -1705,11 +1726,12 @@ fun NowPlayingScreen(
         volume.dragging,
         lyricsOpen,
         queueOpen,
+        aiSummaryOpen,
         mixing,
     ) {
         if (!spotifyCanvasPresentation || !spotifyCanvasControlsOpen ||
             !spotifyCanvasAutoHide || !isPlaying || scrub.scrubbing || volume.dragging ||
-            lyricsOpen || queueOpen || mixing
+            lyricsOpen || queueOpen || aiSummaryOpen || mixing
         ) return@LaunchedEffect
         delay(SPOTIFY_CANVAS_CONTROLS_IDLE_MS)
         spotifyCanvasControlsOpen = false
@@ -1717,8 +1739,8 @@ fun NowPlayingScreen(
 
     // Returning from a subview, or regaining the TextureView after backgrounding,
     // is a fresh visit, so show the deck again before any optional countdown.
-    LaunchedEffect(spotifyCanvasPresentation, lyricsOpen, queueOpen) {
-        if (spotifyCanvasPresentation && !lyricsOpen && !queueOpen) {
+    LaunchedEffect(spotifyCanvasPresentation, lyricsOpen, queueOpen, aiSummaryOpen) {
+        if (spotifyCanvasPresentation && !lyricsOpen && !queueOpen && !aiSummaryOpen) {
             spotifyCanvasControlsOpen = true
         }
     }
@@ -1823,6 +1845,7 @@ fun NowPlayingScreen(
             if (!queueOpen) queueVisit++
             queueOpen = true
             closeLyrics()
+            closeAiSummary()
         } else {
             onOpenPlaybackSource()
         }
@@ -1867,8 +1890,8 @@ fun NowPlayingScreen(
             else -> infoTransition.cancelDrag()
         }
     }
-    val skipSwipeGesture = Modifier.pointerInput(showAudioPipeline, showCast, panelScrolling, controlsLocked, queueOpen) {
-        if (showAudioPipeline || showCast || panelScrolling || queueOpen) return@pointerInput
+    val skipSwipeGesture = Modifier.pointerInput(showAudioPipeline, showCast, panelScrolling, controlsLocked, queueOpen, aiSummaryOpen) {
+        if (showAudioPipeline || showCast || panelScrolling || queueOpen || aiSummaryOpen) return@pointerInput
         var total = 0f
         var acceptsDrag = false
         detectHorizontalDragGestures(
@@ -1944,6 +1967,8 @@ fun NowPlayingScreen(
             onOpenOutput = openAudioOutput,
             onListenTogether = onListenTogether,
             onOpenListenTogetherMembers = openListenTogetherMembers,
+            aiSummaryOpen = aiSummaryOpen,
+            onToggleAiSummary = toggleAiSummary,
         )
         // Keep the current output caption visible in every state, except on
         // a phone on its side: its left column is only a phone's width tall,
@@ -2058,7 +2083,7 @@ fun NowPlayingScreen(
         seed = blurSeed,
         currentSelectionOnly = ambient.direct != null,
         prepare = playerTheme == PlayerTheme.SIMPLE || landscape || tabletArtworkBackdrop ||
-            lyricsOpen || queueOpen || playerPrewarmStage >= 1,
+            lyricsOpen || queueOpen || aiSummaryOpen || playerPrewarmStage >= 1,
     )
     val blurMix = ambient.mixFor(blurSeed != null)
     val heldBlurAvailable = remember(blurMix) {
@@ -2159,9 +2184,9 @@ fun NowPlayingScreen(
     fun still(): CanvasStill? = CanvasStills.current?.takeIf { it.url == stillUrl }
     // The moves the still is for. Not the drawers and popups, under which the
     // clip pauses but nothing moves.
-    val stillMoving = collapseStarted || dockMoving || lyricsOpen || queueOpen || queueDragging
+    val stillMoving = collapseStarted || dockMoving || lyricsOpen || queueOpen || aiSummaryOpen || queueDragging
     val queueArtworkMoving by remember { derivedStateOf { queueSlide.floatValue > 0f } }
-    val gestureArtwork = dockMoving || (!lyricsOpen && (queueDragging || queueOpen || queueArtworkMoving))
+    val gestureArtwork = dockMoving || (!lyricsOpen && !aiSummaryOpen && (queueDragging || queueOpen || queueArtworkMoving))
     val gesturePair = pair?.takeIf { it.usesGestureSleeve(gestureArtwork) }
 
     fun captureStandby(clip: CanvasArtwork): Boolean {
@@ -2201,7 +2226,7 @@ fun NowPlayingScreen(
     // Whether the still is on screen in the clip's place: while it moves, and
     // until the clip has painted the same frame again.
     fun stillTakesOver(): Boolean = still() != null && CanvasStills.fresh &&
-        (collapseStarted || dockMoving || lyricsOpen || queueOpen || queueDragging || !canvasRendered)
+        (collapseStarted || dockMoving || lyricsOpen || queueOpen || aiSummaryOpen || queueDragging || !canvasRendered)
     // A portrait still is the clip's whole picture, not the banner's square:
     // top-aligned across the player's width, as the clip is contained, and as
     // tall. Read off the still, which is there before a reopened clip knows
@@ -2395,7 +2420,7 @@ fun NowPlayingScreen(
             )
             val versionAligning by PlayerSettings.versionAlignmentInProgress.collectAsStateWithLifecycle()
             val transitionWindow by PlayerSettings.smartTransitionWindow.collectAsStateWithLifecycle()
-            val panelOpen = lyricsOpen || queueOpen
+            val panelOpen = lyricsOpen || queueOpen || aiSummaryOpen
 
             // Where the sleeve is drawn this frame on its way to or from the mini
             // player's cover, or null when it can't be worked out.
@@ -2447,6 +2472,7 @@ fun NowPlayingScreen(
                     pane = when {
                         lyricsOpen -> PlayerPane.Lyrics
                         queueOpen -> PlayerPane.Queue
+                        aiSummaryOpen -> PlayerPane.AiSummary
                         else -> PlayerPane.Main
                     },
                     background = { backgroundModifier ->
@@ -2534,6 +2560,7 @@ fun NowPlayingScreen(
                                 ) {
                                     queueOpen = false
                                     closeLyrics()
+                                    closeAiSummary()
                                 },
                         ) {
                             // A music video where the window doesn't make it the
@@ -2747,7 +2774,7 @@ fun NowPlayingScreen(
                             onSongMenu = onQueueSongMenu,
                             onDragActiveChange = onQueueDragActiveChange,
                             onSwipeToQueue = onQueueSwipeToQueue,
-                            gesturesEnabled = queueOpen && !lyricsOpen && !queueDragging,
+                            gesturesEnabled = queueOpen && !lyricsOpen && !aiSummaryOpen && !queueDragging,
                             undoNotice = queueUndoNotice,
                             selection = queueSelection,
                             onBulkAction = onQueueBulkAction,
@@ -2758,6 +2785,15 @@ fun NowPlayingScreen(
                             repeatMode = queueRepeatMode,
                             presentationPending = queuePresentationPending,
                             queueVisit = queueVisit,
+                        )
+                    },
+                    aiSummaryPane = {
+                        PlayerPlatform.host.SongAiSummaryPane(
+                            song = song,
+                            lyrics = lyrics,
+                            active = aiSummaryOpen,
+                            onScrollingChange = { aiScrolling = it },
+                            modifier = Modifier.fillMaxSize(),
                         )
                     },
                 )
@@ -2793,8 +2829,8 @@ fun NowPlayingScreen(
                     targetValue = if (
                         !legacyMeshBackdrop &&
                         (tabletArtworkBackdrop || blurAvailable) &&
-                        (!spotifyCanvasPresentation || lyricsOpen || queueOpen) &&
-                        (!artworkMeshBackdrop || lyricsOpen || queueOpen)
+                        (!spotifyCanvasPresentation || lyricsOpen || queueOpen || aiSummaryOpen) &&
+                        (!artworkMeshBackdrop || lyricsOpen || queueOpen || aiSummaryOpen)
                     ) 1f else 0f,
                     animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
                     label = "fullArtworkBackdropCrossfade",
@@ -2873,7 +2909,7 @@ fun NowPlayingScreen(
                 // Mount once, behind the controls. A known portrait aspect changes the
                 // invisible view to full-player bounds before its first frame is shown.
                 if ((heroMode && heroHeight > 0.dp) || incomingFullWindow || clipFullscreen) {
-                    val standbyClip = pair?.incomingClip?.takeIf { !(lyricsOpen || queueOpen) || !collapseDone }
+                    val standbyClip = pair?.incomingClip?.takeIf { !(lyricsOpen || queueOpen || aiSummaryOpen) || !collapseDone }
                     val matchedLiveHero = pair?.liveOutgoing == true && pair.liveIncoming &&
                         sharesHeroRevealFootprint(clipFullscreen, incomingFullWindow, canvasAspect, pair.incomingAspect)
                     if (staticHeroUnderlay != null && pair != null) {
@@ -2924,7 +2960,7 @@ fun NowPlayingScreen(
                             // Not for the drawers, popups and ⋯ menu over a
                             // full-screen Spotify Canvas, though: that is the whole
                             // screen, and keeps playing under them, blurred live.
-                            pausedForTransition = lyricsOpen || queueOpen || queueDragging ||
+                            pausedForTransition = lyricsOpen || queueOpen || aiSummaryOpen || queueDragging ||
                                 collapseStarted || dockMoving || (overlayOpen.value && !fullscreen) ||
                                 (standby && pair?.started != true) || (!standby && freezeOutgoingCanvas),
                             // Spotify's 9:16 Canvas is the phone background, so it
@@ -3012,14 +3048,14 @@ fun NowPlayingScreen(
                             },
                             onFrameCaptured = {
                                 if (!standby && canvasOwnsAmbient && !fullscreen && !tabletArtworkBackdrop &&
-                                    !lyricsOpen && !queueOpen && !queueDragging
+                                    !lyricsOpen && !queueOpen && !aiSummaryOpen && !queueDragging
                                 ) canvasFrame = it
                             },
                             // The full-screen Spotify video has no mesh to re-tint.
                             // Keeping this null also removes the old three-second GPU
                             // readback cadence from this provider alone.
                             refreshFrameEveryMs = if (
-                                standby || !canvasOwnsAmbient || fullscreen || tabletArtworkBackdrop || lyricsOpen || queueOpen ||
+                                standby || !canvasOwnsAmbient || fullscreen || tabletArtworkBackdrop || lyricsOpen || queueOpen || aiSummaryOpen ||
                                 queueDragging || dockMoving
                             ) {
                                 null
@@ -3050,7 +3086,7 @@ fun NowPlayingScreen(
                 // artwork, rather than changing the status-bar glyph colour per cover.
                 // A subview replaces that hero with the blurred artwork backdrop, so it gets
                 // only a modest floor rather than an opaque status-bar surface.
-                val playerSubviewOpen = lyricsOpen || queueOpen || lyricsOffsetOpen ||
+                val playerSubviewOpen = lyricsOpen || queueOpen || aiSummaryOpen || lyricsOffsetOpen ||
                     showAudioPipeline || showCast || showAudioOutput || showVideoQuality || showLyricsProviders ||
                     lyricsShare != null
                 val topGradientAlpha = if (playerSubviewOpen) {
@@ -3312,7 +3348,7 @@ fun NowPlayingScreen(
                                     // A panel is up from the moment it is asked for to
                                     // the moment the sleeve has finished growing back —
                                     // never mind where the sleeve is in between.
-                                    val panelUp = queueOpen || lyricsOpen ||
+                                    val panelUp = queueOpen || lyricsOpen || aiSummaryOpen ||
                                         queueSlide.floatValue > 0.01f
                                     val bandTop: Float
                                     val bandBottom: Float
@@ -3469,7 +3505,7 @@ fun NowPlayingScreen(
                         // The panels asked about first, so a collapse on its way in
                         // — whose sleeve leaves rest on its first frame — isn't
                         // listened for here at all.
-                        if (!lyricsOpen && !queueOpen && !queueDragging && collapseAtRest && controlDeckIsMeasured) {
+                        if (!lyricsOpen && !queueOpen && !aiSummaryOpen && !queueDragging && collapseAtRest && controlDeckIsMeasured) {
                             val target = with(density) {
                                 val half = slack
                                     .coerceAtMost(CONTROL_GAP_SPREAD_MAX * 2)
@@ -3556,7 +3592,7 @@ fun NowPlayingScreen(
                         // from inside a layout. Writing the same answer back costs a
                         // comparison here and a whole frame if it is left to the snapshot
                         // to notice.
-                        val bannerSettled = !lyricsOpen || heroHeight == 0.dp
+                        val bannerSettled = (!lyricsOpen && !aiSummaryOpen) || heroHeight == 0.dp
                         if (bannerSettled && bannerBottom != heroHeight) {
                             SideEffect { heroHeight = bannerBottom }
                         }
@@ -3994,7 +4030,7 @@ fun NowPlayingScreen(
                                             canvas = clip,
                                             isPlaying = isPlaying,
                                             // Pause as soon as the panels ask for the collapse.
-                                            pausedForTransition = lyricsOpen || queueOpen || queueDragging ||
+                                            pausedForTransition = lyricsOpen || queueOpen || aiSummaryOpen || queueDragging ||
                                                 collapseStarted || dockMoving || overlayOpen.value ||
                                                 (standby && pair?.started != true) || (!standby && freezeOutgoingCanvas),
                                             presentationAlpha = {
@@ -4027,12 +4063,12 @@ fun NowPlayingScreen(
                                                 CANVAS_FRAME_CAPTURE_PX
                                             } else 0,
                                             onFrameCaptured = {
-                                                if (!standby && canvasOwnsAmbient && !tabletArtworkBackdrop && !lyricsOpen && !queueOpen) {
+                                                if (!standby && canvasOwnsAmbient && !tabletArtworkBackdrop && !lyricsOpen && !queueOpen && !aiSummaryOpen) {
                                                     canvasFrame = it
                                                 }
                                             },
                                             refreshFrameEveryMs = if (
-                                                standby || !canvasOwnsAmbient || tabletArtworkBackdrop || lyricsOpen || queueOpen || dockMoving
+                                                standby || !canvasOwnsAmbient || tabletArtworkBackdrop || lyricsOpen || queueOpen || aiSummaryOpen || dockMoving
                                             ) null else meshRefreshMs,
                                             modifier = Modifier.fillMaxSize(),
                                         )
@@ -4085,10 +4121,11 @@ fun NowPlayingScreen(
                                 // Collapsed, the sleeve is the way back: tapping the
                                 // thumbnail puts the queue or the lyrics away again.
                                 .then(
-                                    if (queueOpen || lyricsOpen) {
+                                    if (queueOpen || lyricsOpen || aiSummaryOpen) {
                                         Modifier.clickable {
                                             queueOpen = false
                                             closeLyrics()
+                                            closeAiSummary()
                                         }
                                     } else {
                                         Modifier
@@ -4258,7 +4295,7 @@ fun NowPlayingScreen(
                                 // first, so a collapse a tap asked for stops the crawl
                                 // with the tap, instead of a frame into the movement.
                                 val scrolls = {
-                                    !(lyricsOpen || queueOpen || queueDragging) && !collapsePastSettling
+                                    !(lyricsOpen || queueOpen || aiSummaryOpen || queueDragging) && !collapsePastSettling
                                 }
                                 SlidingSongInfo(
                                     song = song,
@@ -4502,7 +4539,7 @@ fun NowPlayingScreen(
                         val queueContentHeight = (queueHostHeight - ART_BOX_TOP_PAD - 18.dp)
                             .coerceAtLeast(0.dp)
                         val queueDeckInset = (queueContentHeight - maxHeight).coerceAtLeast(0.dp)
-                        val queuePanelVisible = !lyricsOpen &&
+                        val queuePanelVisible = !lyricsOpen && !aiSummaryOpen &&
                             (queueDragging || (queueOpen && queueShowing && collapseDone))
                         if (queuePanelVisible || playerPrewarmStage >= 3 || queuePaneMounted) {
                             // Keep the pane prewarmed even if it was first opened on demand.
@@ -4572,6 +4609,20 @@ fun NowPlayingScreen(
                                 )
                             }
                         }
+
+                        val aiPanelVisible = aiSummaryOpen && collapseDone
+                        if (aiSummaryOpen) {
+                            PlayerPlatform.host.SongAiSummaryPane(
+                                song = song,
+                                lyrics = lyrics,
+                                active = aiPanelVisible,
+                                onScrollingChange = { aiScrolling = it },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = HEADER_HEIGHT)
+                                    .graphicsLayer { alpha = if (aiPanelVisible) panelFade.value else 0f },
+                            )
+                        }
                     }
 
                     // ---- Bottom: lyric strip, scrubber, transport, volume, toggles ----
@@ -4594,7 +4645,7 @@ fun NowPlayingScreen(
                         // the deck has to hold its full height from the first frame.
                         // Asked when the deck is shown rather than read here — [p]
                         // read in this scope recomposes the whole player with it.
-                        fadeIn = { !lyricsOpen && !queueOpen && p() > 0f },
+                        fadeIn = { !lyricsOpen && !queueOpen && !aiSummaryOpen && p() > 0f },
                     ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -4636,7 +4687,7 @@ fun NowPlayingScreen(
                     // Animated, so opening the lyrics panel eases the controls down
                     // to make room for the source label rather than snapping them.
                     val lyricSlot by animateDpAsState(
-                        targetValue = if (lyricsPreviewHidden && !lyricsOpen) 0.dp else lyricSlotHeight,
+                        targetValue = if ((lyricsPreviewHidden || aiSummaryOpen) && !lyricsOpen) 0.dp else lyricSlotHeight,
                         label = "lyricSlot",
                     )
                     Box(
@@ -4650,7 +4701,7 @@ fun NowPlayingScreen(
                             .then(if (lyricSlot < lyricSlotHeight) Modifier.clipToBounds() else Modifier),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                    if (!lyricsOpen && !lyricsPreviewHidden) {
+                    if (!lyricsOpen && !aiSummaryOpen && !lyricsPreviewHidden) {
                         CurrentLyricStrip(
                             lines = lyricsTranslation.displayedLyrics,
                             trackKey = song.videoId,

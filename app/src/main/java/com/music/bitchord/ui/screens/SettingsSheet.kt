@@ -214,6 +214,7 @@ fun SettingsScreen(
     onSpotifyCanvasAuth: () -> Unit,
     onAppLanguage: () -> Unit,
     onEditSignatureApi: () -> Unit,
+    onOpenAiSettings: () -> Unit = {},
     /** Opens the app-wide proxy editor, under Network. */
     onEditProxy: () -> Unit = {},
     /**
@@ -1109,6 +1110,22 @@ fun SettingsScreen(
                     title = customizeHomeTitle,
                     subtitle = stringResource(R.string.customize_home_subtitle),
                     onClick = onCustomizeHome,
+                )
+            }
+            val aiSettingsTitle = stringResource(R.string.ai_settings_title)
+            val aiKeyRev by com.music.bitchord.data.ai.AiKeyStore.revision.collectAsStateWithLifecycle()
+            val aiModel by com.music.bitchord.data.ai.AiKeyStore.selectedModel.collectAsStateWithLifecycle()
+            val aiKeyActive = remember(aiKeyRev) { com.music.bitchord.data.ai.AiKeyStore.hasAnyKey() }
+            row(aiSettingsTitle, "ai", "gemini", "summary", "report", "artist", "yapay zeka") {
+                SettingsRow(
+                    icon = SfIcons.AutoAwesome,
+                    title = aiSettingsTitle,
+                    subtitle = if (aiKeyActive) {
+                        stringResource(R.string.ai_settings_row_active, aiModel.displayName)
+                    } else {
+                        stringResource(R.string.ai_settings_row_fallback)
+                    },
+                    onClick = onOpenAiSettings,
                 )
             }
             val speedDialTitle = stringResource(R.string.speed_dial)

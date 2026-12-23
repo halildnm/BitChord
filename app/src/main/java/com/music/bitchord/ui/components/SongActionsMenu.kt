@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
@@ -177,6 +179,8 @@ fun SongActionsMenu(
     /** Opens favorite drop timestamp bookmarks & memory notes for this song (D3). */
     onOpenBookmarks: (() -> Unit)? = null,
     bookmarkCount: Int = 0,
+    /** Opens the AI song summary sheet for this track. */
+    onOpenAiSummary: (() -> Unit)? = null,
     /**
      * Copies what the app logged while starting this track. Null everywhere
      * except the player, where "this track" means something.
@@ -203,7 +207,16 @@ fun SongActionsMenu(
     var showingSongInfo by remember(song.videoId) { mutableStateOf(false) }
     var pickingSleepTimer by remember { mutableStateOf(false) }
     // A menu has no pages to swap, so Song Info opens as a dialog.
-    if (showingSongInfo) SongInfoDialog(song) { showingSongInfo = false }
+    if (showingSongInfo) SongInfoDialog(
+        song = song,
+        onOpenAiSummary = onOpenAiSummary?.let { open ->
+            {
+                showingSongInfo = false
+                open()
+            }
+        },
+        onDismiss = { showingSongInfo = false },
+    )
     // Neutral rather than the sleeve's colours: the panel floats over the page
     // or the player, and an accent pitched against the artwork's tint is not
     // guaranteed to read against the panel.
@@ -400,6 +413,14 @@ fun SongActionsMenu(
         }
         ActionRow(SfIcons.Info, stringResource(R.string.song_info), accent = palette.accent) {
             showingSongInfo = true
+        }
+        onOpenAiSummary?.let {
+            ActionRow(
+                icon = Icons.Rounded.AutoAwesome,
+                label = stringResource(R.string.ai_song_summary_action),
+                accent = palette.accent,
+                onClick = it,
+            )
         }
 
         // The player's own: about the track playing right now rather than

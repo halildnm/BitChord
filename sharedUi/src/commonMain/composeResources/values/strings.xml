@@ -319,4 +319,7 @@
     <string name="queue_selection_remove">Remove</string>
     <string name="queue_add_all_to_playlist">Add all to playlist</string>
     <string name="home_chip_empty">Nothing here for this one right now.</string>
+    <!-- AI Song Summary tab -->
+    <string name="open_ai_summary">Show AI summary</string>
+    <string name="close_ai_summary">Hide AI summary</string>
 </resources>

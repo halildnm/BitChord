@@ -313,6 +313,23 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         request: LyricsShareRequest,
         onDismiss: () -> Unit,
     ) = AndroidLyricsShareSheet(hazeState = hazeState, request = request, onDismiss = onDismiss)
+
+    override val aiSummaryAvailable: Boolean get() = true
+
+    @Composable
+    override fun SongAiSummaryPane(
+        song: Song,
+        lyrics: List<LyricLine>?,
+        active: Boolean,
+        onScrollingChange: (Boolean) -> Unit,
+        modifier: Modifier,
+    ) = com.music.bitchord.ui.ai.PlayerSongAiPane(
+        song = song,
+        lyrics = lyrics,
+        active = active,
+        onScrollingChange = onScrollingChange,
+        modifier = modifier,
+    )
 }
 
 /**

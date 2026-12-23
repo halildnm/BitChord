@@ -223,4 +223,7 @@
     <string name="mixes_yours">Ваши миксы</string>
     <string name="mixes_none">Миксов пока нет. Продолжайте слушать, и YouTube Music создаст их для вас.</string>
     <string name="home_chip_empty">Здесь пока ничего нет.</string>
+    <!-- AI Song Summary tab -->
+    <string name="open_ai_summary">Показать ИИ-обзор</string>
+    <string name="close_ai_summary">Скрыть ИИ-обзор</string>
 </resources>

@@ -209,6 +209,9 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         TasteBrain.init(this)
         // On-device favorite drop timestamps & memory notes per track (D3).
         com.music.bitchord.data.bookmarks.TrackBookmarksStore.init(this)
+        // Optional encrypted Gemini API key & persistent AI song/artist report cache.
+        com.music.bitchord.data.ai.AiKeyStore.init(this)
+        com.music.bitchord.data.ai.AiMusicReportRepository.init(this)
         // One cache directory can only be opened once per process, and
         // PlaybackService shares this one — so it's opened here, not there.
         AudioCache.init(this)

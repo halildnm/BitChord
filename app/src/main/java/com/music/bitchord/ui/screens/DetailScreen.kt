@@ -374,6 +374,7 @@ fun DetailScreen(
     /** Opens Clip Discover pre-targeted to this playlist. Null hides the entry button. */
     onOpenClipDiscover: (() -> Unit)? = null,
     onOpenPlaylistStudio: (() -> Unit)? = null,
+    onOpenAiSettings: (() -> Unit)? = null,
 ) {
     val rawSongs = (page.songs as? UiState.Success)?.data.orEmpty()
     // A folder keeps its own sort — the one its top bar menu sets — rather
@@ -738,6 +739,40 @@ fun DetailScreen(
                         onToggleSaved = onToggleReleaseLibrary?.let { toggle ->
                             topRelease.browseId?.let { id -> { toggle(id) } }
                         },
+                    )
+                }
+            }
+
+            if (isArtist && onOpenAiSettings != null) {
+                item(key = "artist_ai_report") {
+                    val artistContext = remember(
+                        page.browseId,
+                        page.title,
+                        page.description,
+                        page.subscriberCountText,
+                        page.monthlyListenerCount,
+                        songs,
+                        page.sections,
+                    ) {
+                        com.music.bitchord.data.ai.ArtistReportContext(
+                            browseId = page.browseId,
+                            name = page.title,
+                            youtubeBio = page.description,
+                            subscriberCount = page.subscriberCountText,
+                            monthlyListeners = page.monthlyListenerCount,
+                            topSongs = songs.take(10).map { it.title },
+                            albums = page.sections.flatMap { it.items }.take(12).map { it.title },
+                        )
+                    }
+                    com.music.bitchord.ui.ai.ArtistAiReportCard(
+                        context = artistContext,
+                        nameSettled = nameSettled,
+                        palette = palette,
+                        onOpenAiSettings = onOpenAiSettings,
+                        modifier = Modifier.padding(
+                            horizontal = ARTIST_CONTENT_GUTTER,
+                            vertical = 8.dp,
+                        ),
                     )
                 }
             }

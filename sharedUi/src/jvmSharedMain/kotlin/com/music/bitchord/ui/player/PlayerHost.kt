@@ -194,6 +194,19 @@ interface PlayerHost {
      */
     @Composable
     fun LyricsShareSheet(hazeState: HazeState, request: LyricsShareRequest, onDismiss: () -> Unit) = Unit
+
+    /** Whether the dedicated AI song summary pane is available on this platform. */
+    val aiSummaryAvailable: Boolean get() = false
+
+    /** Dedicated AI song summary tab shown alongside Lyrics and Queue inside the player. */
+    @Composable
+    fun SongAiSummaryPane(
+        song: Song,
+        lyrics: List<LyricLine>?,
+        active: Boolean,
+        onScrollingChange: (Boolean) -> Unit,
+        modifier: Modifier,
+    ) = Unit
 }
 
 private val NoCast = MutableStateFlow(CastUi())

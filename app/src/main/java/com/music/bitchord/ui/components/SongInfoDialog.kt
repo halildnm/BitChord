@@ -45,7 +45,11 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
  * surface the other alerts fall back to under "reduce dynamic blur".
  */
 @Composable
-internal fun SongInfoDialog(song: Song, onDismiss: () -> Unit) {
+internal fun SongInfoDialog(
+    song: Song,
+    onOpenAiSummary: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
     var retry by remember(song.videoId) { mutableIntStateOf(0) }
     val info by produceState<SongInfo?>(null, song, retry) {
         value = null
@@ -149,6 +153,14 @@ internal fun SongInfoDialog(song: Song, onDismiss: () -> Unit) {
             AlertRule()
             if (info?.failed == true) {
                 AlertAction(label = stringResource(R.string.song_info_retry), emphasised = false, onClick = { retry++ })
+                AlertRule()
+            }
+            if (onOpenAiSummary != null) {
+                AlertAction(
+                    label = stringResource(R.string.ai_song_summary_action),
+                    emphasised = false,
+                    onClick = onOpenAiSummary,
+                )
                 AlertRule()
             }
             AlertAction(label = stringResource(R.string.done), emphasised = true, onClick = onDismiss)
