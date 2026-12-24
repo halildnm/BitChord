@@ -129,7 +129,7 @@ class AiReportCacheEngine(
             val id = if (song.localUri == null && song.videoId.isNotBlank()) {
                 song.videoId.trim()
             } else {
-                normalizeKeyPart("${song.artist}|${song.title}")
+                "${normalizeKeyPart(song.artist)}|${normalizeKeyPart(song.title)}"
             }
             return "song:$id:$lang"
         }
