@@ -450,5 +450,9 @@ class AiMusicReportTest {
         assertEquals(2, engine.totalCount())
         engine.clear()
         assertEquals(0, engine.totalCount())
+
+        assertEquals("tr", MusicKnowledgeGrounding.primaryLanguageCode("tr-TR"))
+        assertEquals("en", MusicKnowledgeGrounding.primaryLanguageCode("en_US"))
+        assertEquals("en", MusicKnowledgeGrounding.primaryLanguageCode("invalid!"))
     }
 }
