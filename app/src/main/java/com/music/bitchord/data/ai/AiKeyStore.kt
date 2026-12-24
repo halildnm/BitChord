@@ -29,7 +29,7 @@ object AiKeyStore {
     private val _customApiKey = MutableStateFlow("")
     val customApiKey: StateFlow<String> = _customApiKey.asStateFlow()
 
-    private val _selectedModel = MutableStateFlow(GeminiModel.FLASH_2_5)
+    private val _selectedModel = MutableStateFlow(GeminiModel.DEFAULT)
     val selectedModel: StateFlow<GeminiModel> = _selectedModel.asStateFlow()
 
     private val _revision = MutableStateFlow(0)
@@ -40,7 +40,12 @@ object AiKeyStore {
         val store = EncryptedPrefs.open(context, PREFS_ENCRYPTED, PREFS_PLAIN_FALLBACK)
         prefs = store
         _customApiKey.value = store.getString(KEY_GEMINI_API_KEY, "").orEmpty().trim()
-        _selectedModel.value = GeminiModel.fromId(store.getString(KEY_GEMINI_MODEL, null))
+        val storedModelId = store.getString(KEY_GEMINI_MODEL, null)
+        val resolvedModel = GeminiModel.fromId(storedModelId)
+        _selectedModel.value = resolvedModel
+        if (storedModelId != null && storedModelId.trim() != resolvedModel.id) {
+            store.edit().putString(KEY_GEMINI_MODEL, resolvedModel.id).apply()
+        }
         _revision.value++
     }
 

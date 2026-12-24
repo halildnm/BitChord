@@ -9,20 +9,40 @@ enum class AiReportSource {
     FALLBACK,
 }
 
-/** Supported Google Gemini models selectable in BitChord AI settings. */
+/** Supported Google Gemini models selectable in BitChord AI settings (all Free-tier compatible). */
 @Serializable
 enum class GeminiModel(
     val id: String,
     val displayName: String,
+    val defaultThinkingLevel: String,
 ) {
-    FLASH_2_5("gemini-2.5-flash", "Gemini 2.5 Flash"),
-    FLASH_2_5_LITE("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite"),
-    FLASH_2_0("gemini-2.0-flash", "Gemini 2.0 Flash"),
+    FLASH_3_5_LITE("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "MINIMAL"),
+    HELIUM("gemini-helium", "Gemini Helium", "LOW"),
+    FLASH_3_8("gemini-3.8-flash", "Gemini 3.8 Flash", "LOW"),
+    FLASH_3_6("gemini-3.6-flash", "Gemini 3.6 Flash", "LOW"),
     ;
 
     companion object {
-        fun fromId(id: String?): GeminiModel =
-            entries.firstOrNull { it.id == id?.trim() } ?: FLASH_2_5
+        val DEFAULT: GeminiModel = FLASH_3_5_LITE
+
+        /**
+         * Resolves a saved model ID, automatically migrating retired/deprecated
+         * Gemini 2.0 / 2.5 IDs to [DEFAULT] (`gemini-3.5-flash-lite`).
+         */
+        fun fromId(id: String?): GeminiModel {
+            val cleaned = id?.trim().orEmpty()
+            return entries.firstOrNull { it.id == cleaned } ?: DEFAULT
+        }
+
+        fun displayNameFor(id: String?): String {
+            val cleaned = id?.trim().orEmpty()
+            if (cleaned.isEmpty()) return DEFAULT.displayName
+            return entries.firstOrNull { it.id == cleaned }?.displayName ?: cleaned
+        }
+
+        /** Selected model first, followed by active free-tier peers for 404/503/429 failover. */
+        fun fallbackOrder(preferred: GeminiModel): List<GeminiModel> =
+            (listOf(preferred) + entries).distinct()
     }
 }
 

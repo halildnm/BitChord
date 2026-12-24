@@ -1,6 +1,7 @@
 package com.music.bitchord
 
 import com.music.bitchord.data.SongCredit
+import com.music.bitchord.data.ai.AiMusicReportRepository
 import com.music.bitchord.data.ai.AiReportCacheEngine
 import com.music.bitchord.data.ai.AiReportCacheSnapshot
 import com.music.bitchord.data.ai.AiReportSource
@@ -19,6 +20,11 @@ import com.music.bitchord.data.ai.SongGroundingFacts
 import com.music.bitchord.data.ai.WikipediaExtract
 import com.music.bitchord.data.model.Song
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -440,9 +446,49 @@ class AiMusicReportTest {
     }
 
     @Test
-    fun `gemini model fallback and cache clear behave as expected`() {
-        assertEquals(GeminiModel.FLASH_2_5_LITE, GeminiModel.fromId("gemini-2.5-flash-lite"))
-        assertEquals(GeminiModel.FLASH_2_5, GeminiModel.fromId("unknown"))
+    fun `gemini model active ids legacy migration fallback order and cache clear behave as expected`() {
+        assertEquals(GeminiModel.FLASH_3_5_LITE, GeminiModel.DEFAULT)
+        assertEquals(GeminiModel.HELIUM, GeminiModel.fromId("gemini-helium"))
+        assertEquals(GeminiModel.FLASH_3_8, GeminiModel.fromId("gemini-3.8-flash"))
+        assertEquals(GeminiModel.FLASH_3_6, GeminiModel.fromId("gemini-3.6-flash"))
+        // Retired Gemini 2.5 / 2.0 IDs migrate automatically to the active default.
+        assertEquals(GeminiModel.FLASH_3_5_LITE, GeminiModel.fromId("gemini-2.5-flash"))
+        assertEquals(GeminiModel.FLASH_3_5_LITE, GeminiModel.fromId("gemini-2.5-flash-lite"))
+        assertEquals(GeminiModel.FLASH_3_5_LITE, GeminiModel.fromId("gemini-2.0-flash"))
+        assertEquals(GeminiModel.FLASH_3_5_LITE, GeminiModel.fromId("unknown"))
+
+        assertEquals("Gemini Helium", GeminiModel.displayNameFor("gemini-helium"))
+        assertEquals("gemini-custom-future", GeminiModel.displayNameFor("gemini-custom-future"))
+
+        val order = GeminiModel.fallbackOrder(GeminiModel.HELIUM)
+        assertEquals(GeminiModel.HELIUM, order.first())
+        assertEquals(GeminiModel.entries.size, order.size)
+        assertEquals(order.size, order.distinct().size)
+
+        val payload = GeminiAiClient.buildRequestPayload(
+            systemInstruction = "sys",
+            userPrompt = "prompt",
+            schema = buildJsonObject {},
+            thinkingLevel = GeminiModel.HELIUM.defaultThinkingLevel,
+        )
+        assertNotNull(payload["systemInstruction"])
+        assertNull(payload["system_instruction"])
+        val genCfg = payload["generationConfig"]?.jsonObject
+        assertNotNull(genCfg)
+        assertNull(genCfg?.get("temperature"))
+        assertEquals(8192, genCfg?.get("maxOutputTokens")?.jsonPrimitive?.intOrNull)
+        assertEquals(
+            "LOW",
+            genCfg?.get("thinkingConfig")?.jsonObject?.get("thinkingLevel")?.jsonPrimitive?.contentOrNull,
+        )
+
+        val finishBody = """{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[]}}]}"""
+        assertEquals("MAX_TOKENS", GeminiAiClient.extractFinishReason(finishBody))
+
+        val warn404 = AiMusicReportRepository.formatWarning(GeminiApiException(404, "not found"), "tr-TR")
+        assertTrue(warn404.contains("HTTP 404"))
+        val warn503 = AiMusicReportRepository.formatWarning(GeminiApiException(503, "overloaded"), "en-US")
+        assertTrue(warn503.contains("HTTP 503"))
 
         val engine = AiReportCacheEngine()
         engine.putSong(sampleSongReport("s1"))

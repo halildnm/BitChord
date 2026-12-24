@@ -185,24 +185,51 @@ object AiMusicReportRepository {
         }
     }
 
-    private fun formatWarning(error: Throwable, languageTag: String): String {
+    internal fun formatWarning(error: Throwable, languageTag: String): String {
         val tr = languageTag.trim().lowercase(Locale.ROOT).startsWith("tr")
-        val code = (error as? GeminiApiException)?.httpCode
-        return when (code) {
-            400, 401, 403 -> if (tr) {
-                "Gemini API anahtarı geçersiz veya yetkisiz. Açık kaynak özeti gösteriliyor."
+        val apiError = error as? GeminiApiException
+        val code = apiError?.httpCode
+        val rawDetail = apiError?.message.orEmpty()
+        val isKeyError = code == 401 || code == 403 ||
+            (code == 400 && rawDetail.contains("API key", ignoreCase = true))
+
+        return when {
+            isKeyError -> if (tr) {
+                "Gemini API anahtarı geçersiz veya yetkisiz (HTTP $code). Açık kaynak özeti gösteriliyor."
             } else {
-                "Gemini API key appears invalid or unauthorized. Showing open-source summary."
+                "Gemini API key appears invalid or unauthorized (HTTP $code). Showing open-source summary."
             }
-            429 -> if (tr) {
-                "Gemini kotası geçici olarak doldu. Açık kaynak özeti gösteriliyor."
+            code == 404 -> if (tr) {
+                "Seçili Gemini modeli bu hesapta kullanılamıyor (HTTP 404). Ayarlar'dan başka bir model seçebilirsin; açık kaynak özeti gösteriliyor."
             } else {
-                "Gemini quota limit reached temporarily. Showing open-source summary."
+                "Selected Gemini model is unavailable for this account (HTTP 404). Try another model in Settings; showing open-source summary."
             }
-            else -> if (tr) {
-                "Gemini yanıt veremedi; açık kaynak özeti gösteriliyor."
+            code == 429 -> if (tr) {
+                "Gemini kotası geçici olarak doldu (HTTP 429). Açık kaynak özeti gösteriliyor."
             } else {
-                "Gemini was unavailable; showing open-source summary."
+                "Gemini quota limit reached temporarily (HTTP 429). Showing open-source summary."
+            }
+            code in setOf(500, 502, 503, 504) -> if (tr) {
+                "Gemini sunucusu geçici olarak meşgul (HTTP $code). Biraz sonra tekrar dene; açık kaynak özeti gösteriliyor."
+            } else {
+                "Gemini servers are temporarily busy (HTTP $code). Try again shortly; showing open-source summary."
+            }
+            error is java.net.SocketTimeoutException || error is java.io.InterruptedIOException -> if (tr) {
+                "Gemini yanıtı zaman aşımına uğradı. Açık kaynak özeti gösteriliyor."
+            } else {
+                "Gemini request timed out. Showing open-source summary."
+            }
+            else -> {
+                val safeTag = when {
+                    code != null -> "HTTP $code"
+                    rawDetail.isNotBlank() -> rawDetail.take(64)
+                    else -> error.javaClass.simpleName
+                }
+                if (tr) {
+                    "Gemini yanıt veremedi ($safeTag); açık kaynak özeti gösteriliyor."
+                } else {
+                    "Gemini was unavailable ($safeTag); showing open-source summary."
+                }
             }
         }
     }

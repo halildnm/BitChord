@@ -40,12 +40,18 @@ object GeminiAiClient {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private val client by lazy {
-        Http.client.newBuilder()
-            .callTimeout(35, TimeUnit.SECONDS)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(35, TimeUnit.SECONDS)
+        Http.transportClient.newBuilder()
+            .callTimeout(45, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
             .build()
     }
+
+    private data class RawGenerationResult(
+        val text: String,
+        val modelId: String,
+        val finishReason: String?,
+    )
 
     suspend fun generateSongReport(
         apiKey: String,
@@ -65,23 +71,24 @@ object GeminiAiClient {
             2) A rich, thorough overview & story behind the song.
             3) Why the song is SIGNIFICANT in the artist's discography, its genre, or music culture/history.
             4) Musical arrangement, production style, instrumentation, and atmosphere.
-            5) Lyrical themes (if relevant/known or hinted by the excerpt; null if purely instrumental/unknown).
+            5) Lyrical themes (if relevant/known or hinted by the excerpt; empty string if purely instrumental/unknown).
             6) 3-5 similar vibe artists or tracks as concise strings.
         """.trimIndent()
 
         val userPrompt = buildSongPrompt(facts, outputLanguage)
-        val payload = buildRequestPayload(
+        val result = executeWithFailover(
+            apiKey = apiKey,
+            preferredModel = model,
             systemInstruction = systemInstruction,
             userPrompt = userPrompt,
             schema = songResponseSchema(),
         )
-        val rawText = executeGenerateContent(apiKey, model, payload)
         parseSongReportJson(
-            rawText = rawText,
+            rawText = result.text,
             cacheKey = cacheKey,
             facts = facts,
             languageTag = languageTag,
-            modelId = model.id,
+            modelId = result.modelId,
         )
     }
 
@@ -108,32 +115,56 @@ object GeminiAiClient {
         """.trimIndent()
 
         val userPrompt = buildArtistPrompt(facts, outputLanguage)
-        val payload = buildRequestPayload(
+        val result = executeWithFailover(
+            apiKey = apiKey,
+            preferredModel = model,
             systemInstruction = systemInstruction,
             userPrompt = userPrompt,
             schema = artistResponseSchema(),
         )
-        val rawText = executeGenerateContent(apiKey, model, payload)
         parseArtistReportJson(
-            rawText = rawText,
+            rawText = result.text,
             cacheKey = cacheKey,
             facts = facts,
             languageTag = languageTag,
-            modelId = model.id,
+            modelId = result.modelId,
         )
     }
 
-    /** Zero-token metadata check to validate an API key and model availability. */
+    /**
+     * Lightweight real `generateContent` check to validate both the API key and
+     * actual generation access for the selected model (metadata GET alone can
+     * return 200 on retired/restricted models).
+     */
     suspend fun testConnection(apiKey: String, model: GeminiModel): AiConnectionTestResult =
         withContext(Dispatchers.IO) {
             val cleaned = apiKey.trim()
             if (cleaned.isEmpty()) {
                 return@withContext AiConnectionTestResult.Failure("API key is empty")
             }
+            val payload = buildJsonObject {
+                putJsonArray("contents") {
+                    add(
+                        buildJsonObject {
+                            put("role", "user")
+                            putJsonArray("parts") {
+                                add(buildJsonObject { put("text", "Reply with OK") })
+                            }
+                        },
+                    )
+                }
+                putJsonObject("generationConfig") {
+                    put("maxOutputTokens", 64)
+                    putJsonObject("thinkingConfig") {
+                        put("thinkingLevel", model.defaultThinkingLevel)
+                    }
+                }
+            }
             val request = Request.Builder()
-                .url("$BASE_URL/${model.id}")
+                .url("$BASE_URL/${model.id}:generateContent")
                 .header("x-goog-api-key", cleaned)
-                .get()
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
             runCatching {
                 client.newCall(request).execute().use { response ->
@@ -153,11 +184,66 @@ object GeminiAiClient {
             }
         }
 
-    private fun executeGenerateContent(
+    private fun executeWithFailover(
+        apiKey: String,
+        preferredModel: GeminiModel,
+        systemInstruction: String,
+        userPrompt: String,
+        schema: JsonObject,
+    ): RawGenerationResult {
+        val candidates = GeminiModel.fallbackOrder(preferredModel)
+        var lastError: Throwable? = null
+        for (candidate in candidates) {
+            try {
+                return executeSingleModel(
+                    apiKey = apiKey,
+                    model = candidate,
+                    systemInstruction = systemInstruction,
+                    userPrompt = userPrompt,
+                    schema = schema,
+                    includeThinkingConfig = true,
+                )
+            } catch (err: GeminiApiException) {
+                lastError = err
+                // Defensive retry once without thinkingConfig if a model returns a non-key 400.
+                if (err.httpCode == 400 && err.message?.contains("API key", ignoreCase = true) != true) {
+                    try {
+                        return executeSingleModel(
+                            apiKey = apiKey,
+                            model = candidate,
+                            systemInstruction = systemInstruction,
+                            userPrompt = userPrompt,
+                            schema = schema,
+                            includeThinkingConfig = false,
+                        )
+                    } catch (retryErr: GeminiApiException) {
+                        lastError = retryErr
+                    }
+                }
+                // Fail fast on invalid/unauthorized keys; fail over across free-tier peers on 404/429/5xx.
+                val retryableAcrossModels = err.httpCode in setOf(404, 429, 500, 502, 503, 504)
+                if (!retryableAcrossModels) {
+                    throw err
+                }
+            }
+        }
+        throw lastError ?: GeminiApiException(null, "All Gemini models failed")
+    }
+
+    private fun executeSingleModel(
         apiKey: String,
         model: GeminiModel,
-        payload: JsonObject,
-    ): String {
+        systemInstruction: String,
+        userPrompt: String,
+        schema: JsonObject,
+        includeThinkingConfig: Boolean,
+    ): RawGenerationResult {
+        val payload = buildRequestPayload(
+            systemInstruction = systemInstruction,
+            userPrompt = userPrompt,
+            schema = schema,
+            thinkingLevel = if (includeThinkingConfig) model.defaultThinkingLevel else null,
+        )
         val request = Request.Builder()
             .url("$BASE_URL/${model.id}:generateContent")
             .header("x-goog-api-key", apiKey.trim())
@@ -171,8 +257,13 @@ object GeminiAiClient {
                 val detail = extractGeminiErrorMessage(body) ?: "HTTP ${response.code}"
                 throw GeminiApiException(response.code, detail)
             }
-            return extractCandidateText(body)
-                ?: throw GeminiApiException(response.code, "Empty response from Gemini")
+            val finishReason = extractFinishReason(body)
+            val text = extractCandidateText(body)
+                ?: throw GeminiApiException(
+                    response.code,
+                    "Empty response from Gemini${finishReason?.let { " ($it)" }.orEmpty()}",
+                )
+            return RawGenerationResult(text = text, modelId = model.id, finishReason = finishReason)
         }
     }
 
@@ -182,7 +273,7 @@ object GeminiAiClient {
         val parts = root["candidates"]?.jsonArray?.firstOrNull()
             ?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray
             ?: return null
-        // Skip internal reasoning parts ("thought": true) on Gemini 2.5+ models.
+        // Skip internal reasoning parts ("thought": true) on thinking-capable models.
         val text = parts.mapNotNull { it as? JsonObject }
             .filter { it["thought"]?.jsonPrimitive?.contentOrNull != "true" }
             .mapNotNull { it["text"]?.jsonPrimitive?.contentOrNull }
@@ -190,6 +281,14 @@ object GeminiAiClient {
             .trim()
         return text.takeIf { it.isNotBlank() }
     }
+
+    internal fun extractFinishReason(responseBody: String): String? =
+        runCatching {
+            json.parseToJsonElement(responseBody).jsonObject["candidates"]?.jsonArray?.firstOrNull()
+                ?.jsonObject?.get("finishReason")?.jsonPrimitive?.contentOrNull
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+        }.getOrNull()
 
     internal fun extractGeminiErrorMessage(responseBody: String): String? =
         runCatching {
@@ -371,12 +470,13 @@ object GeminiAiClient {
         }
     }
 
-    private fun buildRequestPayload(
+    internal fun buildRequestPayload(
         systemInstruction: String,
         userPrompt: String,
         schema: JsonObject,
+        thinkingLevel: String? = null,
     ): JsonObject = buildJsonObject {
-        putJsonObject("system_instruction") {
+        putJsonObject("systemInstruction") {
             putJsonArray("parts") {
                 add(buildJsonObject { put("text", systemInstruction) })
             }
@@ -392,10 +492,14 @@ object GeminiAiClient {
             )
         }
         putJsonObject("generationConfig") {
-            put("temperature", 0.4)
-            put("maxOutputTokens", 4096)
+            put("maxOutputTokens", 8192)
             put("responseMimeType", "application/json")
             put("responseSchema", schema)
+            if (!thinkingLevel.isNullOrBlank()) {
+                putJsonObject("thinkingConfig") {
+                    put("thinkingLevel", thinkingLevel)
+                }
+            }
         }
     }
 

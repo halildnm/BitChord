@@ -578,7 +578,7 @@ fun AiReportFooterBar(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (source == AiReportSource.GEMINI) {
-                        val modelLabel = GeminiModel.fromId(modelId).displayName
+                        val modelLabel = GeminiModel.displayNameFor(modelId)
                         stringResource(R.string.ai_badge_gemini, modelLabel)
                     } else {
                         stringResource(R.string.ai_badge_fallback)
